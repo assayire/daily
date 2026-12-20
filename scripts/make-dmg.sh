@@ -27,6 +27,10 @@ fi
 codesign --force --sign - --options runtime \
   --entitlements "$root/Daily/Daily.entitlements" \
   "$app"
+if ! codesign -d --entitlements :- "$app" 2>/dev/null | grep -q 'com.apple.security.cs.disable-library-validation'; then
+  echo "Daily was signed without permission to load Sparkle. Another Mac will refuse to open it." >&2
+  exit 1
+fi
 
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
 
