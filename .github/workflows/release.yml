@@ -14,7 +14,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Build the disk image
         run: ./scripts/make-dmg.sh
@@ -31,7 +31,7 @@ jobs:
         run: ./scripts/make-appcast.sh
 
       - name: Publish the GitHub release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: Daily ${{ steps.version.outputs.version }}
