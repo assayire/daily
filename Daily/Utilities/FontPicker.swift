@@ -7,15 +7,17 @@ struct SystemFontPicker: View {
     @Binding var fontSize: Double
     var sample: String = "The quick brown fox"
 
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.colorScheme) private var colorScheme
     @State private var availableFonts: [String] = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(title)
-                .font(.headline)
+                .font(.subheadline.weight(.semibold))
 
-            HStack(spacing: 12) {
-                Picker("Font", selection: $fontName) {
+            HStack(spacing: 10) {
+                Picker(title, selection: $fontName) {
                     ForEach(availableFonts, id: \.self) { name in
                         Text(name)
                             .font(.custom(name, size: 13))
@@ -23,21 +25,32 @@ struct SystemFontPicker: View {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .pickerStyle(.menu)
+                .fixedSize(horizontal: true, vertical: false)
 
-                Stepper(value: $fontSize, in: 10...28, step: 1) {
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
                     Text("\(Int(fontSize)) pt")
-                        .monospacedDigit()
-                        .frame(width: 48, alignment: .trailing)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, alignment: .trailing)
+                    Stepper("", value: $fontSize, in: 10...28, step: 1)
+                        .labelsHidden()
                 }
             }
 
             Text(sample)
                 .font(.custom(fontName, size: fontSize))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .lineLimit(2)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
+                .background(
+                    DailyTheme.paper(colorScheme, theme: settings.theme),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
         }
         .onAppear { refreshFonts() }
     }

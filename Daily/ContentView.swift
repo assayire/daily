@@ -4,6 +4,7 @@ import SwiftData
 struct ContentView: View {
     @Environment(NoteStore.self) private var store
     @Environment(AppSettings.self) private var settings
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
@@ -38,6 +39,8 @@ struct ContentView: View {
             }
         }
         .animation(DailyMotion.softSpring, value: store.showSearch)
+        .background(DailyTheme.paper(colorScheme, theme: settings.theme).ignoresSafeArea())
+        .tint(settings.accent.color)
         .preferredColorScheme(settings.appearance.colorScheme)
         .onAppear {
             store.discardEmptyDailyNotes()
@@ -56,12 +59,37 @@ struct ContentView: View {
         }
     }
 
+    private var masthead: some View {
+        Text("Daily")
+            .font(.system(size: 20, design: .serif).weight(.semibold))
+            .foregroundStyle(.primary)
+            .overlay(alignment: .bottomLeading) {
+                Capsule()
+                    .fill(settings.accent.color)
+                    .frame(width: 18, height: 2)
+                    .offset(y: 3)
+            }
+            .padding(.bottom, 3)
+            .fixedSize()
+            .padding(.trailing, 8)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ToolbarContentBuilder
+    private var mastheadItem: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .navigation) { masthead }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .navigation) { masthead }
+        }
+    }
+
     @ToolbarContentBuilder
     private func toolbarContent() -> some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            Text("Daily")
-                .font(.system(.headline, design: .serif).weight(.semibold))
+        mastheadItem
 
+        ToolbarItem(placement: .navigation) {
             Picker("Section", selection: Binding(
                 get: { store.navigation },
                 set: { newValue in

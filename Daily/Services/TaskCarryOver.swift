@@ -28,15 +28,13 @@ enum TaskCarryOver {
         return block + body
     }
 
+    /// Flips only the task marker at the start of the line. Later `- [ ]` text is left alone.
     static func toggleCheckbox(in line: String) -> String? {
-        if line.contains("- [ ]") {
-            return line.replacingOccurrences(of: "- [ ]", with: "- [x]")
+        if let match = line.prefixMatch(of: #/^(\s*)- \[ \](.*)/#) {
+            return line.replacingCharacters(in: match.range, with: String(match.1) + "- [x]" + String(match.2))
         }
-        if line.contains("- [x]") {
-            return line.replacingOccurrences(of: "- [x]", with: "- [ ]")
-        }
-        if line.contains("- [X]") {
-            return line.replacingOccurrences(of: "- [X]", with: "- [ ]")
+        if let match = line.prefixMatch(of: #/^(\s*)- \[[xX]\](.*)/#) {
+            return line.replacingCharacters(in: match.range, with: String(match.1) + "- [ ]" + String(match.2))
         }
         return nil
     }

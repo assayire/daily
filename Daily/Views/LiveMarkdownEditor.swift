@@ -18,6 +18,7 @@ struct LiveMarkdownEditor: View {
             bodyFont: settings.nsBodyFont,
             codeFont: settings.nsCodeFont,
             lineSpacing: settings.density.lineSpacing,
+            accent: settings.accent.nsColor,
             focusOnAppear: focusOnAppear,
             isEditing: isEditing,
             onChange: onChange
@@ -30,6 +31,7 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
     var bodyFont: NSFont
     var codeFont: NSFont
     var lineSpacing: CGFloat
+    var accent: NSColor
     var focusOnAppear: Bool
     var isEditing: Bool
     var onChange: (() -> Void)?
@@ -44,10 +46,11 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
         let container = NSTextContainer(size: NSSize(width: 600, height: CGFloat.greatestFiniteMagnitude))
         container.widthTracksTextView = true
         container.heightTracksTextView = false
+        container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
 
-        let textView = ModeTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400), textContainer: container)
+        let textView = ModeTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 80), textContainer: container)
         textView.delegate = context.coordinator
         layout.delegate = context.coordinator
         textView.isRichText = true
@@ -64,15 +67,16 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
         textView.backgroundColor = NSColor.clear
         textView.textColor = NSColor.labelColor
         textView.insertionPointColor = NSColor.labelColor
-        textView.textContainerInset = NSSize(width: 28, height: 20)
+        textView.textContainerInset = NSSize(width: 8, height: 20)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.minSize = NSSize(width: 0, height: 0)
 
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
+        let scroll = FittingScrollView()
+        scroll.hasVerticalScroller = false
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.documentView = textView
@@ -174,7 +178,8 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
                 isEditing: parent.isEditing,
                 bodyFont: parent.bodyFont,
                 codeFont: parent.codeFont,
-                lineSpacing: parent.lineSpacing
+                lineSpacing: parent.lineSpacing,
+                accent: parent.accent
             )
             hidden = styled.hidden
             markers = styled.markers
@@ -182,6 +187,7 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
             let full = NSRange(location: 0, length: storage.length)
             textView.layoutManager?.invalidateGlyphs(forCharacterRange: full, changeInLength: 0, actualCharacterRange: nil)
             textView.layoutManager?.invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
+            textView.window?.invalidateCursorRects(for: textView)
             textView.typingAttributes = [
                 .font: parent.bodyFont,
                 .foregroundColor: NSColor.labelColor,
@@ -238,9 +244,41 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
 
 private extension NSAttributedString.Key {
     static let liveCodeBlock = NSAttributedString.Key("liveCodeBlock")
+    static let liveTask = NSAttributedString.Key("liveTask")
+}
+
+private final class FittingScrollView: NSScrollView {
+    private var isAdjusting = false
+
+    override func layout() {
+        super.layout()
+        guard !isAdjusting,
+              let textView = documentView as? NSTextView,
+              let container = textView.textContainer,
+              let layoutManager = textView.layoutManager else { return }
+
+        let width = contentSize.width
+        layoutManager.ensureLayout(for: container)
+        let used = layoutManager.usedRect(for: container)
+        let needed = ceil(used.height + textView.textContainerInset.height * 2)
+        let visible = contentSize.height
+        let height = max(needed, visible)
+        let showScroller = needed > visible + 1
+
+        isAdjusting = true
+        if hasVerticalScroller != showScroller {
+            hasVerticalScroller = showScroller
+        }
+        if abs(textView.frame.width - width) > 0.5 || abs(textView.frame.height - height) > 0.5 {
+            textView.setFrameSize(NSSize(width: width, height: height))
+        }
+        isAdjusting = false
+    }
 }
 
 private final class ModeTextView: NSTextView {
+    private var pendingLink: URL?
+
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "e" {
@@ -248,6 +286,66 @@ private final class ModeTextView: NSTextView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let index = (layoutManager as? LiveLayoutManager)?.taskIndex(at: point, in: self) {
+            pendingLink = nil
+            toggleTask(at: index)
+            return
+        }
+        if let url = (layoutManager as? LiveLayoutManager)?.linkURL(at: point, in: self) {
+            pendingLink = url
+            return
+        }
+        pendingLink = nil
+        super.mouseDown(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let url = pendingLink {
+            pendingLink = nil
+            let point = convert(event.locationInWindow, from: nil)
+            if (layoutManager as? LiveLayoutManager)?.linkURL(at: point, in: self) == url {
+                openLink(url)
+            }
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard let layout = layoutManager as? LiveLayoutManager else { return }
+        for rect in layout.taskHitRects(in: self) {
+            addCursorRect(rect, cursor: .pointingHand)
+        }
+        for rect in layout.linkHitRects(in: self) {
+            addCursorRect(rect, cursor: .pointingHand)
+        }
+    }
+
+    private func openLink(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Rewrites the markdown marker. View mode is not editable, so the text view
+    /// is opened for this one change and then closed again.
+    private func toggleTask(at charIndex: Int) {
+        guard let storage = textStorage else { return }
+        let ns = storage.string as NSString
+        guard charIndex >= 0, charIndex < ns.length else { return }
+        let lineRange = ns.lineRange(for: NSRange(location: charIndex, length: 0))
+        let line = ns.substring(with: lineRange)
+        guard let toggled = TaskCarryOver.toggleCheckbox(in: line), toggled != line else { return }
+        let wasEditable = isEditable
+        isEditable = true
+        defer { isEditable = wasEditable }
+        guard shouldChangeText(in: lineRange, replacementString: toggled) else { return }
+        storage.replaceCharacters(in: lineRange, with: toggled)
+        didChangeText()
     }
 }
 
@@ -281,6 +379,172 @@ private final class LiveLayoutManager: NSLayoutManager {
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage, storage.length > 0, textContainers.first != nil else { return }
+        let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        storage.enumerateAttribute(.liveTask, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let mark = value as? LiveTaskMark else { return }
+            guard NSIntersectionRange(shown, range).length > 0 || shown.location == NSMaxRange(range) else { return }
+            guard let box = checkboxFrame(for: mark) else { return }
+            CheckboxDrawing.draw(in: box.offsetBy(dx: origin.x, dy: origin.y), checked: mark.checked)
+        }
+    }
+
+    func taskHitRects(in textView: NSTextView) -> [NSRect] {
+        taskSlots(in: textView).map(\.rect)
+    }
+
+    func taskIndex(at point: NSPoint, in textView: NSTextView) -> Int? {
+        taskSlots(in: textView).first { $0.rect.contains(point) }?.charIndex
+    }
+
+    func linkHitRects(in textView: NSTextView) -> [NSRect] {
+        guard let storage = textStorage, storage.length > 0, let container = textContainers.first else { return [] }
+        ensureLayout(for: container)
+        let inset = textView.textContainerInset
+        var rects: [NSRect] = []
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil, range.length > 0 else { return }
+            let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { return }
+            enumerateEnclosingRects(
+                forGlyphRange: glyphs,
+                withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                in: container
+            ) { rect, _ in
+                rects.append(rect.offsetBy(dx: inset.width, dy: inset.height))
+            }
+        }
+        return rects
+    }
+
+    func linkURL(at point: NSPoint, in textView: NSTextView) -> URL? {
+        guard let storage = textStorage, storage.length > 0, let container = textContainers.first else { return nil }
+        ensureLayout(for: container)
+        let local = NSPoint(
+            x: point.x - textView.textContainerInset.width,
+            y: point.y - textView.textContainerInset.height
+        )
+        let glyph = glyphIndex(for: local, in: container, fractionOfDistanceThroughGlyph: nil)
+        guard glyph < numberOfGlyphs else { return nil }
+        let charIndex = characterIndexForGlyph(at: glyph)
+        guard charIndex < storage.length else { return nil }
+        var linkRange = NSRange()
+        guard let value = storage.attribute(.link, at: charIndex, effectiveRange: &linkRange) else { return nil }
+        let glyphs = glyphRange(forCharacterRange: linkRange, actualCharacterRange: nil)
+        guard glyphs.length > 0 else { return nil }
+        var hit = false
+        enumerateEnclosingRects(
+            forGlyphRange: glyphs,
+            withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+            in: container
+        ) { rect, stop in
+            if rect.insetBy(dx: -1, dy: -2).contains(local) {
+                hit = true
+                stop.pointee = true
+            }
+        }
+        guard hit else { return nil }
+        if let url = value as? URL { return url }
+        if let string = value as? String { return URL(string: string) }
+        return nil
+    }
+
+    private func taskSlots(in textView: NSTextView) -> [(rect: NSRect, charIndex: Int)] {
+        guard let storage = textStorage, storage.length > 0, let container = textContainers.first else { return [] }
+        ensureLayout(for: container)
+        let inset = textView.textContainerInset
+        var slots: [(NSRect, Int)] = []
+        var seen = IndexSet()
+        storage.enumerateAttribute(.liveTask, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let mark = value as? LiveTaskMark, !seen.contains(mark.anchor) else { return }
+            seen.insert(mark.anchor)
+            guard let fragment = lineFragment(covering: mark.anchor) else { return }
+            let hit = NSRect(
+                x: fragment.minX + mark.lead,
+                y: fragment.minY,
+                width: max(mark.slot - mark.lead, mark.box),
+                height: fragment.height
+            ).offsetBy(dx: inset.width, dy: inset.height)
+            slots.append((hit, range.location))
+        }
+        return slots
+    }
+
+    /// Centers the box on the text, not on the line fragment. The fragment also
+    /// holds the gap under the line, which was pulling the box downward.
+    private func checkboxFrame(for mark: LiveTaskMark) -> NSRect? {
+        guard let storage = textStorage, mark.anchor >= 0, mark.anchor < storage.length else { return nil }
+        let glyph = glyphIndexForCharacter(at: mark.anchor)
+        guard glyph < numberOfGlyphs else { return nil }
+        let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard fragment.height > 0 else { return nil }
+        let font = (storage.attribute(.font, at: mark.anchor, effectiveRange: nil) as? NSFont)
+            ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let baseline = fragment.minY + location(forGlyphAt: glyph).y
+        let center = baseline - (font.ascender + font.descender) / 2
+        return NSRect(
+            x: fragment.minX + mark.lead,
+            y: center - mark.box / 2,
+            width: mark.box,
+            height: mark.box
+        )
+    }
+
+    /// The task marker is a zero-width glyph, so it can land on the previous line.
+    /// `charIndex` is a real character on the task's own line.
+    private func lineFragment(covering charIndex: Int) -> NSRect? {
+        guard charIndex >= 0, charIndex < (textStorage?.length ?? 0) else { return nil }
+        let glyph = glyphIndexForCharacter(at: charIndex)
+        guard glyph < numberOfGlyphs else { return nil }
+        let rect = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard rect.height > 0, rect.width > 0 else { return nil }
+        return rect
+    }
+}
+
+/// Layout facts for one rendered task. The markdown token stays in the string;
+/// this only describes the slot reserved for the drawn checkbox.
+final class LiveTaskMark: NSObject {
+    let checked: Bool
+    let lead: CGFloat
+    let slot: CGFloat
+    let box: CGFloat
+    let anchor: Int
+
+    init(checked: Bool, lead: CGFloat, slot: CGFloat, box: CGFloat, anchor: Int) {
+        self.checked = checked
+        self.lead = lead
+        self.slot = slot
+        self.box = box
+        self.anchor = anchor
+    }
+}
+
+private enum CheckboxDrawing {
+    static func draw(in rect: NSRect, checked: Bool) {
+        let box = rect.insetBy(dx: 0.6, dy: 0.6)
+        let path = NSBezierPath(roundedRect: box, xRadius: 3, yRadius: 3)
+        path.lineWidth = 1.35
+        if checked {
+            NSColor.labelColor.withAlphaComponent(0.88).setFill()
+            path.fill()
+            let check = NSBezierPath()
+            check.move(to: NSPoint(x: box.minX + box.width * 0.24, y: box.minY + box.height * 0.52))
+            check.line(to: NSPoint(x: box.minX + box.width * 0.42, y: box.minY + box.height * 0.74))
+            check.line(to: NSPoint(x: box.maxX - box.width * 0.20, y: box.minY + box.height * 0.28))
+            check.lineWidth = 1.6
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            NSColor.textBackgroundColor.setStroke()
+            check.stroke()
+        } else {
+            NSColor.labelColor.withAlphaComponent(0.55).setStroke()
+            path.stroke()
+        }
+    }
 }
 
 private enum LivePreviewStyler {
@@ -302,7 +566,8 @@ private enum LivePreviewStyler {
         isEditing: Bool,
         bodyFont: NSFont,
         codeFont: NSFont,
-        lineSpacing: CGFloat
+        lineSpacing: CGFloat,
+        accent: NSColor
     ) -> StyleResult {
         let string = storage.string as NSString
         var hidden = IndexSet()
@@ -367,43 +632,55 @@ private enum LivePreviewStyler {
             }
 
             if let task = taskPrefix(in: raw) {
-                let markerIndex = line.content.location + task.markerOffset
-                // U+2610 is missing from the system font, so an empty box never drew.
-                markers[markerIndex] = task.checked ? 0x2611 : 0x25A1
-                let markerFont = NSFont.systemFont(ofSize: bodyFont.pointSize)
-                let markerRange = NSRange(location: markerIndex, length: 1)
-                storage.addAttribute(.font, value: markerFont, range: markerRange)
-                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: markerRange)
-                storage.addAttribute(.kern, value: 8, range: markerRange)
-                let hideStart = markerIndex + 1
-                let hideEnd = line.content.location + task.prefixLength - task.trailingSpace
-                if hideEnd > hideStart {
-                    hidden.insert(integersIn: hideStart..<hideEnd)
+                let prefix = NSRange(location: line.content.location, length: task.prefixLength)
+                if prefix.length > 0 {
+                    hidden.insert(integersIn: prefix.location..<NSMaxRange(prefix))
                 }
-                let rest = NSRange(location: hideEnd, length: max(0, NSMaxRange(line.content) - hideEnd))
+                let leadText = (raw as NSString).substring(with: NSRange(location: 0, length: task.markerOffset))
+                let box = min(15, max(12, (bodyFont.pointSize * 0.78).rounded()))
+                let gap: CGFloat = 8
+                let lead = measuredWidth(leadText, font: bodyFont)
+                let slot = lead + box + gap
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.lineSpacing = lineSpacing
+                paragraph.paragraphSpacing = 4
+                paragraph.firstLineHeadIndent = slot
+                paragraph.headIndent = slot
+                paragraph.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender)
+                storage.addAttribute(.paragraphStyle, value: paragraph, range: line.full)
+                let rest = NSRange(location: NSMaxRange(prefix), length: max(0, NSMaxRange(line.content) - NSMaxRange(prefix)))
                 if task.checked, rest.length > 0 {
                     storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: rest)
                     storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: rest)
                 }
-                applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, hidden: &hidden)
+                applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+                let anchor = taskAnchor(line: line, hidden: hidden)
+                storage.addAttribute(
+                    .liveTask,
+                    value: LiveTaskMark(checked: task.checked, lead: lead, slot: slot, box: box, anchor: anchor),
+                    range: line.content.length > 0 ? line.content : prefix
+                )
                 continue
             }
 
             if let bullet = bulletPrefix(in: raw) {
                 let markerIndex = line.content.location + bullet.markerOffset
-                markers[markerIndex] = 0x2022
-                let markerFont = NSFont.systemFont(ofSize: bodyFont.pointSize)
-                storage.addAttribute(.font, value: markerFont, range: NSRange(location: markerIndex, length: 1))
-                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: NSRange(location: markerIndex, length: 1))
+                markers[markerIndex] = 0x25CF
+                let markerSize = max(11, bodyFont.pointSize * 0.62)
+                let markerFont = NSFont.systemFont(ofSize: markerSize, weight: .bold)
+                let markerRange = NSRange(location: markerIndex, length: 1)
+                storage.addAttribute(.font, value: markerFont, range: markerRange)
+                storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: markerRange)
+                storage.addAttribute(.baselineOffset, value: 1, range: markerRange)
                 let rest = NSRange(
                     location: line.content.location + bullet.prefixLength,
                     length: max(0, line.content.length - bullet.prefixLength)
                 )
-                applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, hidden: &hidden)
+                applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
                 continue
             }
 
-            applyInline(in: line.content, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, hidden: &hidden)
+            applyInline(in: line.content, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
         }
 
         for block in blocks {
@@ -568,6 +845,28 @@ private enum LivePreviewStyler {
         return (match.1.count, match.1.count + match.2.count)
     }
 
+    private static func measuredWidth(_ text: String, font: NSFont) -> CGFloat {
+        guard !text.isEmpty else { return 0 }
+        let rect = (text as NSString).boundingRect(
+            with: NSSize(width: CGFloat.greatestFiniteMagnitude, height: font.pointSize * 2),
+            options: [.usesFontLeading],
+            attributes: [.font: font]
+        )
+        return ceil(rect.width)
+    }
+
+    /// A character that still has a glyph on this line. The hidden `- [ ]` does not.
+    private static func taskAnchor(line: LineSpan, hidden: IndexSet) -> Int {
+        var index = line.content.location
+        let end = NSMaxRange(line.content)
+        while index < end {
+            if !hidden.contains(index) { return index }
+            index += 1
+        }
+        if NSMaxRange(line.full) > end { return end }
+        return line.content.location
+    }
+
     private static func taskPrefix(in line: String) -> (markerOffset: Int, prefixLength: Int, trailingSpace: Int, checked: Bool)? {
         guard let match = line.prefixMatch(of: #/^(\s*)- \[([ xX])\]([ \t]+)/#) else { return nil }
         let token = String(match.2)
@@ -585,6 +884,7 @@ private enum LivePreviewStyler {
         string: NSString,
         bodyFont: NSFont,
         codeFont: NSFont,
+        accent: NSColor,
         hidden: inout IndexSet
     ) {
         guard range.length > 0 else { return }
@@ -596,16 +896,18 @@ private enum LivePreviewStyler {
             hidden.insert(integersIn: absolute.location..<NSMaxRange(absolute))
         }
 
+        var codeSpans = IndexSet()
         if let code = try? NSRegularExpression(pattern: "`([^`]+)`") {
             code.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
                 guard let match else { return }
+                codeSpans.insert(integersIn: match.range.location..<NSMaxRange(match.range))
                 hide(NSRange(location: match.range.location, length: 1))
                 hide(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
                 let inner = match.range(at: 1)
                 if inner.length > 0 {
                     let innerRange = NSRange(location: range.location + inner.location, length: inner.length)
                     storage.addAttribute(.font, value: codeFont, range: innerRange)
-                    storage.addAttribute(.foregroundColor, value: NSColor.controlAccentColor, range: innerRange)
+                    storage.addAttribute(.foregroundColor, value: accent, range: innerRange)
                 }
             }
         }
@@ -639,6 +941,7 @@ private enum LivePreviewStyler {
         if let link = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\(([^)]+)\\)") {
             link.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
                 guard let match else { return }
+                guard !codeSpans.intersects(integersIn: match.range.location..<NSMaxRange(match.range)) else { return }
                 hide(NSRange(location: match.range.location, length: 1))
                 let label = match.range(at: 1)
                 let urlStart = NSMaxRange(label)
@@ -646,9 +949,15 @@ private enum LivePreviewStyler {
                 if tail > 0 {
                     hide(NSRange(location: urlStart, length: tail))
                 }
-                if label.length > 0 {
-                    storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: NSRange(location: range.location + label.location, length: label.length))
-                    storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: range.location + label.location, length: label.length))
+                guard label.length > 0 else { return }
+                let labelRange = NSRange(location: range.location + label.location, length: label.length)
+                storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: labelRange)
+                storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: labelRange)
+                let rawURL = source.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: rawURL),
+                   let scheme = url.scheme?.lowercased(),
+                   ["http", "https", "mailto"].contains(scheme) {
+                    storage.addAttribute(.link, value: url, range: labelRange)
                 }
             }
         }

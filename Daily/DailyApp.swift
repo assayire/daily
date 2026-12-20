@@ -18,7 +18,9 @@ struct DailyApp: App {
         WindowGroup {
             RootView(container: container)
                 .environment(settings)
+                .frame(minWidth: 808)
         }
+        .windowResizability(.contentMinSize)
         .defaultSize(width: 1100, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -58,6 +60,11 @@ struct DailyApp: App {
             }
 
             CommandMenu("View") {
+                Button("Toggle Note List") {
+                    NotificationCenter.default.post(name: .dailyToggleLibrarySidebar, object: nil)
+                }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+
                 Button("Toggle Edit/View") {
                     NotificationCenter.default.post(name: .dailyToggleEditing, object: nil)
                 }
@@ -124,6 +131,11 @@ struct RootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .dailyToggleEditing)) { _ in
                 store.isEditing.toggle()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .dailyToggleLibrarySidebar)) { _ in
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.9)) {
+                    store.librarySidebarHidden.toggle()
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .dailyExport)) { _ in
                 store.promptExportArchive()
             }
@@ -138,5 +150,6 @@ extension Notification.Name {
     static let dailySearch = Notification.Name("daily.search")
     static let dailyToggleFocus = Notification.Name("daily.toggleFocus")
     static let dailyToggleEditing = Notification.Name("daily.toggleEditing")
+    static let dailyToggleLibrarySidebar = Notification.Name("daily.toggleLibrarySidebar")
     static let dailyExport = Notification.Name("daily.export")
 }

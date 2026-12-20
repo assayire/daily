@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SearchOmnibarView: View {
     @Environment(NoteStore.self) private var store
+    @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
@@ -46,7 +47,7 @@ struct SearchOmnibarView: View {
                     } label: {
                         HStack(alignment: .top, spacing: 12) {
                             Image(systemName: note.kind == .daily ? "calendar" : "note.text")
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(settings.accent.color)
                                 .frame(width: 20)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(note.kind == .daily ? (note.dayKey ?? note.title) : (note.title.isEmpty ? "Untitled" : note.title))

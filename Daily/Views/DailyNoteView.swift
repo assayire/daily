@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct DailyNoteView: View {
     @Environment(NoteStore.self) private var store
     @Environment(AppSettings.self) private var settings
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var noteBody: String = ""
     @State private var showCarryOverConfirm = false
@@ -16,21 +17,12 @@ struct DailyNoteView: View {
                 dayMetaBar
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
-            editor
+            page
         }
         .animation(DailyMotion.gentle, value: settings.focusMode)
         .onAppear { loadNote() }
         .onChange(of: store.selectedDay) { _, _ in loadNote() }
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(nsColor: .windowBackgroundColor),
-                    Color.accentColor.opacity(0.04)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
+        .background(DailyTheme.paper(colorScheme, theme: settings.theme))
         .confirmationDialog(
             "Carry incomplete tasks to tomorrow?",
             isPresented: $showCarryOverConfirm,
@@ -42,12 +34,23 @@ struct DailyNoteView: View {
     }
 
     private var dayMetaBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(headerTitle)
-                    .font(.system(.title2, design: .serif).weight(.semibold))
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: presence == .other ? 2 : 4) {
+                if let eyebrow {
+                    Text(eyebrow)
+                        .font(.caption.weight(.semibold))
+                        .tracking(1.1)
+                        .foregroundStyle(presence == .today ? settings.accent.color : Color.secondary)
+                        .contentTransition(.opacity)
+                }
+                Text(weekdayName)
+                    .font(.system(presence == .today ? .largeTitle : (presence == .neighbor ? .title : .title2), design: .serif).weight(.semibold))
                     .contentTransition(.opacity)
-                if let note = store.dailyNote(for: store.selectedDay) {
+                Text(calendarDate)
+                    .font(presence == .today ? .title3 : .body)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+                if let note = store.dailyNote(for: store.selectedDay), note.openTaskCount > 0 {
                     Text(openTasksLabel(note.openTaskCount))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -57,13 +60,15 @@ struct DailyNoteView: View {
 
             Spacer()
 
-            if !Calendar.current.isDateInToday(store.selectedDay) {
+            if presence != .today {
                 Button("Jump to Today") {
-                    withAnimation(DailyMotion.snappy) {
+                    withAnimation(DailyMotion.gentle) {
                         store.selectedDay = Calendar.current.startOfDay(for: .now)
                     }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
+                .font(.callout.weight(.medium))
+                .foregroundStyle(settings.accent.color)
             }
 
             Menu {
@@ -78,11 +83,31 @@ struct DailyNoteView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
+                    .foregroundStyle(.secondary)
             }
             .menuStyle(.borderlessButton)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+        .padding(.top, presence == .today ? 18 : 14)
+        .padding(.bottom, 6)
+        .frame(maxWidth: DailyTheme.columnWidth, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var page: some View {
+        ZStack(alignment: .topLeading) {
+            editor
+            if noteBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Nothing written yet")
+                    .font(settings.bodyFont)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 22)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(maxWidth: DailyTheme.columnWidth, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var editor: some View {
@@ -94,17 +119,36 @@ struct DailyNoteView: View {
         .animation(DailyMotion.softSpring, value: store.selectedDay)
     }
 
-    private var headerTitle: String {
-        if Calendar.current.isDateInToday(store.selectedDay) {
-            return "Today"
+    private enum DayPresence {
+        case today, neighbor, other
+    }
+
+    private var presence: DayPresence {
+        if Calendar.current.isDateInToday(store.selectedDay) { return .today }
+        if Calendar.current.isDateInYesterday(store.selectedDay) || Calendar.current.isDateInTomorrow(store.selectedDay) {
+            return .neighbor
         }
-        if Calendar.current.isDateInYesterday(store.selectedDay) {
-            return "Yesterday"
+        return .other
+    }
+
+    private var eyebrow: String? {
+        switch presence {
+        case .today: "Today"
+        case .neighbor: Calendar.current.isDateInYesterday(store.selectedDay) ? "Yesterday" : "Tomorrow"
+        case .other: nil
         }
-        if Calendar.current.isDateInTomorrow(store.selectedDay) {
-            return "Tomorrow"
-        }
-        return NoteStore.dailyTitle(for: store.selectedDay)
+    }
+
+    private var weekdayName: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE"
+        return formatter.string(from: store.selectedDay)
+    }
+
+    private var calendarDate: String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMMM d"
+        return formatter.string(from: store.selectedDay)
     }
 
     private func openTasksLabel(_ count: Int) -> String {

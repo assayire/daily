@@ -10,11 +10,29 @@ final class NoteStore {
     private var modelContext: ModelContext
 
     var selectedDay: Date = Calendar.current.startOfDay(for: .now)
-    var selectedStandaloneID: UUID?
-    var navigation: AppNavigation = .today
+    var selectedStandaloneID: UUID? {
+        didSet {
+            guard selectedStandaloneID != oldValue, navigation == .library else { return }
+            isEditing = false
+        }
+    }
+    var navigation: AppNavigation = .today {
+        didSet {
+            guard navigation != oldValue else { return }
+            switch navigation {
+            case .library:
+                isEditing = false
+            case .today where oldValue == .library:
+                isEditing = true
+            default:
+                break
+            }
+        }
+    }
     var showSearch = false
     /// Edit shows the live Markdown caret. View renders the whole note.
     var isEditing = true
+    var librarySidebarHidden = false
     /// Bumped when daily notes are created or removed so the date strip redraws.
     private(set) var notesRevision = 0
 
