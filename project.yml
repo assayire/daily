@@ -38,9 +38,9 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSHumanReadableCopyright: Copyright © HKT
         GENERATE_INFOPLIST_FILE: YES
-        MARKETING_VERSION: "0.2.0"
+        MARKETING_VERSION: "0.2.1"
         # Sparkle compares this number. Raise it on every release you want offered as an update.
-        CURRENT_PROJECT_VERSION: "2"
+        CURRENT_PROJECT_VERSION: "3"
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_ENTITLEMENTS: Daily/Daily.entitlements
         CODE_SIGN_IDENTITY: "-"

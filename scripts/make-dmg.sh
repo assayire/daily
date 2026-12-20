@@ -22,6 +22,12 @@ if [[ ! -d "$app" ]]; then
   exit 1
 fi
 
+# Sparkle is signed on its own. The hardened runtime then refuses to load it
+# on any Mac but the one that built the app. This entitlement lets Daily load it.
+codesign --force --sign - --options runtime \
+  --entitlements "$root/Daily/Daily.entitlements" \
+  "$app"
+
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
 
 stage="$(mktemp -d)"
