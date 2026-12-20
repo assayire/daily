@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0340C91C2259FB5C2DC28209 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 3E0A21FC0AE3CF0E5B41A121 /* Sparkle */; };
 		0456CACEF596048947FA8810 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9F5C0C7207F6B71C3B8259 /* SettingsView.swift */; };
 		046B9BB9BBA6804E645493B3 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86273AE00130D82892CBE47A /* LibraryView.swift */; };
 		0A48FA099729AE1C4FD897A4 /* DailyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 662D254436332CA222BB53DA /* DailyApp.swift */; };
@@ -25,6 +26,7 @@
 		C91D08D8157D60EB78BEB13F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 94BD9B64EC160CC94A76BD9F /* Assets.xcassets */; };
 		D0DBB877809B1240A215711F /* DailyNoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDB88AC7617EE830D3F29414 /* DailyNoteView.swift */; };
 		ED14064C6B748340150B8556 /* ZipWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37C4B5F98B0D9155BA363445 /* ZipWriter.swift */; };
+		EF5446565BBB824D1440E947 /* UpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B1F374D1910F20C0DD3474B /* UpdateController.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,8 +37,10 @@
 		253FEA826FA61279C03D04A6 /* DailyTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyTheme.swift; sourceTree = "<group>"; };
 		260C6BD47164F9AB5D681BCA /* Note.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Note.swift; sourceTree = "<group>"; };
 		37C4B5F98B0D9155BA363445 /* ZipWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZipWriter.swift; sourceTree = "<group>"; };
+		380B7E82D3FC05CCA571C320 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		5C828146CC17F319D776EE66 /* DateStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateStripView.swift; sourceTree = "<group>"; };
 		662D254436332CA222BB53DA /* DailyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyApp.swift; sourceTree = "<group>"; };
+		6B1F374D1910F20C0DD3474B /* UpdateController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateController.swift; sourceTree = "<group>"; };
 		70F5E33C6DC195C826139DD5 /* Animations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Animations.swift; sourceTree = "<group>"; };
 		861937045F2B6EF95F13A14A /* SearchOmnibarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchOmnibarView.swift; sourceTree = "<group>"; };
 		86273AE00130D82892CBE47A /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
@@ -48,6 +52,17 @@
 		DDB88AC7617EE830D3F29414 /* DailyNoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyNoteView.swift; sourceTree = "<group>"; };
 		FAC6C627A58B0D7B7AFB375A /* TaskCarryOver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCarryOver.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F2C1EA614C355B5520CB92AB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0340C91C2259FB5C2DC28209 /* Sparkle in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		074FE66D5F9EC57FC62D0AF3 /* Resources */ = {
@@ -63,6 +78,7 @@
 			children = (
 				A07A5725E128DC90CBAC6430 /* ContentView.swift */,
 				662D254436332CA222BB53DA /* DailyApp.swift */,
+				380B7E82D3FC05CCA571C320 /* Info.plist */,
 				E0BEA0579CE3D00AC16FE824 /* Models */,
 				074FE66D5F9EC57FC62D0AF3 /* Resources */,
 				67A996F1BF9022CD286DD339 /* Services */,
@@ -77,6 +93,7 @@
 			children = (
 				C8B895EFDA010C926BA2EAD0 /* NoteStore.swift */,
 				FAC6C627A58B0D7B7AFB375A /* TaskCarryOver.swift */,
+				6B1F374D1910F20C0DD3474B /* UpdateController.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -140,6 +157,7 @@
 			buildPhases = (
 				70C823522867D176CB19FA6F /* Sources */,
 				29512F8D76FA919807DA0324 /* Resources */,
+				F2C1EA614C355B5520CB92AB /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -147,6 +165,7 @@
 			);
 			name = Daily;
 			packageProductDependencies = (
+				3E0A21FC0AE3CF0E5B41A121 /* Sparkle */,
 			);
 			productName = Daily;
 			productReference = 218EDB48D27B308A527774CD /* Daily.app */;
@@ -172,6 +191,9 @@
 			);
 			mainGroup = 7F1E51F85354B9375BA0B4EE;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				7FD9241812D97E819E205082 /* XCRemoteSwiftPackageReference "Sparkle" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B93FEC9B7E07899A92846908 /* Products */;
 			projectDirPath = "";
@@ -214,6 +236,7 @@
 				199D8518D39AA071E88B4DE2 /* SearchOmnibarView.swift in Sources */,
 				0456CACEF596048947FA8810 /* SettingsView.swift in Sources */,
 				B48B6E4ABA5478CABFE0CA98 /* TaskCarryOver.swift in Sources */,
+				EF5446565BBB824D1440E947 /* UpdateController.swift in Sources */,
 				ED14064C6B748340150B8556 /* ZipWriter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -228,9 +251,10 @@
 				CODE_SIGN_ENTITLEMENTS = Daily/Daily.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Daily/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daily;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © HKT";
@@ -372,9 +396,10 @@
 				CODE_SIGN_ENTITLEMENTS = Daily/Daily.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Daily/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Daily;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © HKT";
@@ -412,6 +437,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		7FD9241812D97E819E205082 /* XCRemoteSwiftPackageReference "Sparkle" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.11.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		3E0A21FC0AE3CF0E5B41A121 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 7FD9241812D97E819E205082 /* XCRemoteSwiftPackageReference "Sparkle" */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 1E8050E2EBF4B3BCFF5AF9D5 /* Project object */;
 }

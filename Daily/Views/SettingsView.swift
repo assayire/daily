@@ -115,6 +115,8 @@ struct SettingsView: View {
 
             aboutRow("Version", aboutVersion)
             aboutRow("Notes", "Stored on this Mac")
+            CheckForUpdatesButton()
+                .buttonStyle(.bordered)
         }
     }
 

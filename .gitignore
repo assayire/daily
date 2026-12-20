@@ -1,6 +1,9 @@
 # macOS
 .DS_Store
 
+# Sparkle update signing key. The copy used by this Mac lives in ~/.config/daily.
+sparkle-ed25519-private-key
+
 # Xcode
 build/
 DerivedData/

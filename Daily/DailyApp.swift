@@ -7,6 +7,7 @@ struct DailyApp: App {
     private let container: ModelContainer
 
     init() {
+        _ = UpdateController.shared
         do {
             container = try ModelContainer(for: Note.self)
         } catch {
@@ -23,6 +24,10 @@ struct DailyApp: App {
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1100, height: 740)
         .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton()
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("New Standalone Note") {
                     NotificationCenter.default.post(name: .dailyNewStandalone, object: nil)
