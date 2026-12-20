@@ -11,6 +11,7 @@ struct LiveMarkdownEditor: View {
     var isEditing: Bool = true
 
     @Environment(AppSettings.self) private var settings
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         LivePreviewRepresentable(
@@ -19,6 +20,7 @@ struct LiveMarkdownEditor: View {
             codeFont: settings.nsCodeFont,
             lineSpacing: settings.density.lineSpacing,
             accent: settings.accent.nsColor,
+            pageColor: pageNSColor(settings.theme, colorScheme),
             focusOnAppear: focusOnAppear,
             isEditing: isEditing,
             onChange: onChange
@@ -32,6 +34,7 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
     var codeFont: NSFont
     var lineSpacing: CGFloat
     var accent: NSColor
+    var pageColor: NSColor
     var focusOnAppear: Bool
     var isEditing: Bool
     var onChange: (() -> Void)?
@@ -67,7 +70,7 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
         textView.backgroundColor = NSColor.clear
         textView.textColor = NSColor.labelColor
         textView.insertionPointColor = NSColor.labelColor
-        textView.textContainerInset = NSSize(width: 8, height: 20)
+        textView.textContainerInset = NSSize(width: 20, height: 20)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -90,6 +93,7 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
+        (textView as? ModeTextView)?.pageColor = pageColor
         textView.isEditable = isEditing
         if context.coordinator.wasEditing != isEditing {
             context.coordinator.wasEditing = isEditing
@@ -188,6 +192,7 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
             textView.layoutManager?.invalidateGlyphs(forCharacterRange: full, changeInLength: 0, actualCharacterRange: nil)
             textView.layoutManager?.invalidateLayout(forCharacterRange: full, actualCharacterRange: nil)
             textView.window?.invalidateCursorRects(for: textView)
+            (textView as? ModeTextView)?.invalidateCodeBlocks()
             textView.typingAttributes = [
                 .font: parent.bodyFont,
                 .foregroundColor: NSColor.labelColor,
@@ -242,6 +247,17 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
     }
 }
 
+private func pageNSColor(_ theme: AppSettings.Theme, _ scheme: ColorScheme) -> NSColor {
+    switch theme {
+    case .plain:
+        return .windowBackgroundColor
+    case .paper:
+        return scheme == .dark
+            ? NSColor(srgbRed: 0.118, green: 0.112, blue: 0.102, alpha: 1)
+            : NSColor(srgbRed: 0.969, green: 0.953, blue: 0.925, alpha: 1)
+    }
+}
+
 private extension NSAttributedString.Key {
     static let liveCodeBlock = NSAttributedString.Key("liveCodeBlock")
     static let liveTask = NSAttributedString.Key("liveTask")
@@ -277,7 +293,76 @@ private final class FittingScrollView: NSScrollView {
 }
 
 private final class ModeTextView: NSTextView {
+    var pageColor: NSColor = .windowBackgroundColor
+    /// Card plus shadow from the last draw. The block moves down once the
+    /// lines above it are styled, and this is what erases the edge it left behind.
+    var drawnCodeBlockBounds: [NSRect] = []
     private var pendingLink: URL?
+
+    func invalidateCodeBlocks() {
+        guard let layout = layoutManager, let container = textContainer else { return }
+        layout.ensureLayout(for: container)
+        for old in drawnCodeBlockBounds {
+            setNeedsDisplay(old)
+        }
+        for card in Self.codeBlockCards(in: self) {
+            let shadow = card.offsetBy(dx: 8, dy: 6)
+            setNeedsDisplay(card.union(shadow))
+        }
+    }
+
+    /// One rectangle per fenced block, hugging the glyphs. Line-fragment rects
+    /// include the paragraph gap above the opening fence; painting that gap
+    /// left a hollow bar over the block.
+    static func codeBlockCards(in textView: NSTextView) -> [NSRect] {
+        guard let layout = textView.layoutManager,
+              let storage = textView.textStorage,
+              storage.length > 0,
+              let container = textView.textContainer else { return [] }
+        layout.ensureLayout(for: container)
+        let inset = textView.textContainerInset
+        var cards: [NSRect] = []
+        storage.enumerateAttribute(.liveCodeBlock, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value as? Bool == true else { return }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { return }
+            var glyph = glyphs.location
+            let glyphEnd = NSMaxRange(glyphs)
+            var union: NSRect?
+            while glyph < glyphEnd {
+                var lineGlyphs = NSRange()
+                let used = layout.lineFragmentUsedRect(
+                    forGlyphAt: glyph,
+                    effectiveRange: &lineGlyphs,
+                    withoutAdditionalLayout: true
+                )
+                let fragment = layout.lineFragmentRect(
+                    forGlyphAt: glyph,
+                    effectiveRange: nil,
+                    withoutAdditionalLayout: true
+                )
+                // Used rect drops the paragraph gap above the fence. The fragment
+                // supplies the full line width, so a short first line still fills the card.
+                if used.height > 0.5, fragment.width > 0.5 {
+                    let band = NSRect(
+                        x: fragment.minX,
+                        y: used.minY,
+                        width: fragment.width,
+                        height: used.height
+                    )
+                    let shifted = band.offsetBy(dx: inset.width, dy: inset.height)
+                    union = union.map { $0.union(shifted) } ?? shifted
+                }
+                let next = NSMaxRange(lineGlyphs)
+                if next <= glyph { break }
+                glyph = next
+            }
+            if let union {
+                cards.append(union.insetBy(dx: -10, dy: -6))
+            }
+        }
+        return cards
+    }
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -351,32 +436,34 @@ private final class ModeTextView: NSTextView {
 
 private final class LiveLayoutManager: NSLayoutManager {
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
-        guard let storage = textStorage, let container = textContainers.first else {
+        guard let view = firstTextView as? ModeTextView,
+              let ctx = NSGraphicsContext.current?.cgContext else {
             super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
             return
         }
-        let charRange = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
-        if charRange.length > 0 {
-            storage.enumerateAttribute(.liveCodeBlock, in: charRange) { value, range, _ in
-                guard value as? Bool == true else { return }
-                let glyphRange = self.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-                guard glyphRange.length > 0 else { return }
-                var union: NSRect?
-                self.enumerateEnclosingRects(
-                    forGlyphRange: glyphRange,
-                    withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                    in: container
-                ) { rect, _ in
-                    let shifted = rect.offsetBy(dx: origin.x, dy: origin.y)
-                    union = union.map { $0.union(shifted) } ?? shifted
-                }
-                if let union {
-                    let padded = union.insetBy(dx: -10, dy: -6)
-                    NSColor.labelColor.withAlphaComponent(0.06).setFill()
-                    NSBezierPath(roundedRect: padded, xRadius: 8, yRadius: 8).fill()
-                }
-            }
+        ctx.saveGState()
+        ctx.resetClip()
+        let cards = ModeTextView.codeBlockCards(in: view)
+        let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let silver = dark
+            ? NSColor(srgbRed: 0.22, green: 0.22, blue: 0.24, alpha: 1)
+            : NSColor(srgbRed: 0.753, green: 0.753, blue: 0.753, alpha: 1)
+        let wash = view.pageColor.blended(withFraction: 0.06, of: .labelColor) ?? view.pageColor
+        view.pageColor.setFill()
+        for old in view.drawnCodeBlockBounds {
+            NSBezierPath(rect: old).fill()
         }
+        var drawn: [NSRect] = []
+        for card in cards {
+            let shadow = card.offsetBy(dx: 8, dy: 6)
+            silver.setFill()
+            NSBezierPath(roundedRect: shadow, xRadius: 8, yRadius: 8).fill()
+            wash.setFill()
+            NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8).fill()
+            drawn.append(card.union(shadow).insetBy(dx: -2, dy: -2))
+        }
+        view.drawnCodeBlockBounds = drawn
+        ctx.restoreGState()
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
     }
 

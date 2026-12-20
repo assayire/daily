@@ -87,10 +87,10 @@ struct DailyNoteView: View {
             }
             .menuStyle(.borderlessButton)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 20)
         .padding(.top, presence == .today ? 18 : 14)
         .padding(.bottom, 6)
-        .frame(maxWidth: DailyTheme.columnWidth, alignment: .leading)
+        .frame(maxWidth: DailyTheme.columnWidth + 24, alignment: .leading)
         .frame(maxWidth: .infinity)
     }
 
@@ -101,12 +101,12 @@ struct DailyNoteView: View {
                 Text("Nothing written yet")
                     .font(settings.bodyFont)
                     .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 20)
                     .padding(.top, 22)
                     .allowsHitTesting(false)
             }
         }
-        .frame(maxWidth: DailyTheme.columnWidth, maxHeight: .infinity)
+        .frame(maxWidth: DailyTheme.columnWidth + 24, maxHeight: .infinity)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

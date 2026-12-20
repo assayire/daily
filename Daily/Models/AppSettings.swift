@@ -16,6 +16,7 @@ final class AppSettings {
         static let density = "settings.density"
         static let accent = "settings.accent"
         static let theme = "settings.theme"
+        static let libraryOrder = "settings.libraryOrder"
     }
 
     enum Appearance: String, CaseIterable, Identifiable {
@@ -50,6 +51,20 @@ final class AppSettings {
 
         var lineSpacing: CGFloat {
             self == .comfortable ? 6 : 2
+        }
+    }
+
+    enum LibraryOrder: String, CaseIterable, Identifiable {
+        case recent, alphabetical, created
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .recent: "Recently accessed"
+            case .alphabetical: "Alphabetical"
+            case .created: "Date created"
+            }
         }
     }
 
@@ -156,6 +171,10 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: Keys.theme) }
     }
 
+    var libraryOrder: LibraryOrder {
+        didSet { UserDefaults.standard.set(libraryOrder.rawValue, forKey: Keys.libraryOrder) }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         bodyFontName = defaults.string(forKey: Keys.bodyFont) ?? "New York"
@@ -167,6 +186,7 @@ final class AppSettings {
         density = Density(rawValue: defaults.string(forKey: Keys.density) ?? "") ?? .comfortable
         accent = Accent(rawValue: defaults.string(forKey: Keys.accent) ?? "") ?? .system
         theme = Theme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .plain
+        libraryOrder = LibraryOrder(rawValue: defaults.string(forKey: Keys.libraryOrder) ?? "") ?? .recent
     }
 
     var bodyFont: Font {

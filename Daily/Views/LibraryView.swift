@@ -19,8 +19,22 @@ struct LibraryView: View {
             .filter { $0.kind == .standalone }
             .sorted { lhs, rhs in
                 if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
-                return lhs.updatedAt > rhs.updatedAt
+                switch settings.libraryOrder {
+                case .recent:
+                    return lhs.updatedAt > rhs.updatedAt
+                case .created:
+                    return lhs.createdAt > rhs.createdAt
+                case .alphabetical:
+                    let order = Self.sortTitle(lhs).localizedStandardCompare(Self.sortTitle(rhs))
+                    if order == .orderedSame { return lhs.createdAt > rhs.createdAt }
+                    return order == .orderedAscending
+                }
             }
+    }
+
+    private static func sortTitle(_ note: Note) -> String {
+        let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Untitled" : title
     }
 
     private let listWidth: CGFloat = 236
@@ -123,7 +137,22 @@ struct LibraryView: View {
             Text("\(notes.count)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
-            Spacer()
+            Spacer(minLength: 4)
+            Menu {
+                ForEach(AppSettings.LibraryOrder.allCases) { order in
+                    Toggle(order.label, isOn: Binding(
+                        get: { settings.libraryOrder == order },
+                        set: { _ in settings.libraryOrder = order }
+                    ))
+                }
+            } label: {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.body.weight(.medium))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .foregroundStyle(.secondary)
+            .help(settings.libraryOrder.label)
             Button {
                 let note = store.createStandalone()
                 withAnimation(DailyMotion.snappy) {
@@ -150,7 +179,7 @@ struct LibraryView: View {
                 selectedID = note.id
             }
         } label: {
-            NoteRow(note: note, selected: selected, accent: settings.accent.color)
+            NoteRow(note: note, selected: selected, accent: settings.accent.color, order: settings.libraryOrder)
         }
         .buttonStyle(.plain)
         .contextMenu {
@@ -186,7 +215,7 @@ struct LibraryView: View {
                     .id(note.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .padding(.horizontal, 36)
+                .padding(.horizontal, 24)
                 .animation(DailyMotion.gentle, value: settings.focusMode)
             } else {
                 ContentUnavailableView(
@@ -240,7 +269,7 @@ struct LibraryView: View {
                     }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -290,6 +319,7 @@ private struct NoteRow: View {
     let note: Note
     let selected: Bool
     let accent: Color
+    let order: AppSettings.LibraryOrder
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -304,7 +334,7 @@ private struct NoteRow: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text(note.updatedAt, format: .dateTime.month(.abbreviated).day())
+                Text(order == .created ? note.createdAt : note.updatedAt, format: .dateTime.month(.abbreviated).day())
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }

@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  disk-image:
+    runs-on: macos-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Build the disk image
+        run: ./scripts/make-dmg.sh
+
+      - name: Read the version
+        id: version
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/Build/Products/Release/Daily.app/Contents/Info.plist)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Daily ${{ steps.version.outputs.version }}
+          files: build/dmg/Daily-${{ steps.version.outputs.version }}.dmg
+          generate_release_notes: true
+          make_latest: true
+          body: |
+            Drag Daily onto Applications.
+
+            Commit ${{ github.sha }}

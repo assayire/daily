@@ -13,6 +13,7 @@ struct SettingsView: View {
                 appearanceSection
                 typographySection
                 densitySection
+                aboutSection
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
@@ -100,6 +101,38 @@ struct SettingsView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private var aboutSection: some View {
+        section(title: "About") {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Daily")
+                    .font(.system(.title3, design: .serif).weight(.semibold))
+                Text("A private journal and notebook on this Mac.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            aboutRow("Version", aboutVersion)
+            aboutRow("Notes", "Stored on this Mac")
+        }
+    }
+
+    private var aboutVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let build = info?["CFBundleVersion"] as? String ?? "1"
+        return "\(version) (\(build))"
+    }
+
+    private func aboutRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 16)
+            Text(value)
+        }
+        .font(.callout)
     }
 
     private func section<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
