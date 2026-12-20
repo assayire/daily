@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily</title>
+  <meta name="description" content="A private journal and notebook for Mac. One page for each day, a library for everything else, stored on this Mac.">
+  <link rel="icon" href="favicon.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #1c1917;
+      --ink: #f4efe6;
+      --muted: #a8a093;
+      --rule: #e07a5f;
+      --line: rgba(244, 239, 230, 0.16);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "Iowan Old Style", Palatino, Georgia, serif;
+      line-height: 1.45;
+    }
+    main {
+      width: min(40rem, calc(100% - 3rem));
+      margin: 0 auto;
+      padding: 12vh 0 4rem;
+    }
+    img.mark {
+      width: 5.5rem;
+      height: 5.5rem;
+      border-radius: 1.25rem;
+      display: block;
+    }
+    h1 {
+      margin: 1.75rem 0 0;
+      font-size: 3.25rem;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+    }
+    h1::after {
+      content: "";
+      display: block;
+      width: 2.25rem;
+      height: 0.28rem;
+      margin-top: 0.85rem;
+      border-radius: 999px;
+      background: var(--rule);
+    }
+    .lede {
+      margin: 1.25rem 0 0;
+      max-width: 28rem;
+      font-size: 1.35rem;
+      color: var(--muted);
+    }
+    a.download {
+      display: inline-block;
+      margin-top: 2rem;
+      padding: 0.7rem 1.15rem;
+      border-radius: 999px;
+      background: var(--ink);
+      color: var(--bg);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 0.95rem;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    a.download:hover { background: #fff; }
+    ul {
+      margin: 3rem 0 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--line);
+    }
+    li {
+      padding: 0.95rem 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 1.15rem;
+    }
+    footer {
+      margin-top: 2.5rem;
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    footer a { color: var(--ink); }
+  </style>
+</head>
+<body>
+  <main>
+    <img class="mark" src="icon.png" alt="">
+    <h1>Daily</h1>
+    <p class="lede">A private journal and notebook on this Mac.</p>
+    <a class="download" href="https://github.com/assayire/daily/releases/latest">Download for macOS</a>
+    <ul>
+      <li>One page for each day, and a library for everything else.</li>
+      <li>Markdown as you write, with tasks, links, and code.</li>
+      <li>Notes stay on this Mac. There is no account.</li>
+    </ul>
+    <footer>
+      <p>macOS 14 or later. The first time you open Daily, right-click it and choose Open.</p>
+      <p><a href="https://github.com/assayire/daily">Source</a></p>
+    </footer>
+  </main>
+</body>
+</html>
