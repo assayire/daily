@@ -261,6 +261,7 @@ private func pageNSColor(_ theme: AppSettings.Theme, _ scheme: ColorScheme) -> N
 private extension NSAttributedString.Key {
     static let liveCodeBlock = NSAttributedString.Key("liveCodeBlock")
     static let liveTask = NSAttributedString.Key("liveTask")
+    static let liveQuote = NSAttributedString.Key("liveQuote")
 }
 
 private final class FittingScrollView: NSScrollView {
@@ -471,6 +472,13 @@ private final class LiveLayoutManager: NSLayoutManager {
         super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
         guard let storage = textStorage, storage.length > 0, textContainers.first != nil else { return }
         let shown = characterRange(forGlyphRange: glyphsToShow, actualGlyphRange: nil)
+        storage.enumerateAttribute(.liveQuote, in: NSRange(location: 0, length: storage.length)) { value, _, _ in
+            guard let mark = value as? LiveQuoteMark else { return }
+            let bars = quoteBars(for: mark)
+            for bar in bars {
+                QuoteDrawing.draw(in: bar.offsetBy(dx: origin.x, dy: origin.y))
+            }
+        }
         storage.enumerateAttribute(.liveTask, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard let mark = value as? LiveTaskMark else { return }
             guard NSIntersectionRange(shown, range).length > 0 || shown.location == NSMaxRange(range) else { return }
@@ -560,6 +568,25 @@ private final class LiveLayoutManager: NSLayoutManager {
         return slots
     }
 
+    private func quoteBars(for mark: LiveQuoteMark) -> [NSRect] {
+        guard let storage = textStorage, mark.anchor >= 0, mark.anchor < storage.length else { return [] }
+        let glyph = glyphIndexForCharacter(at: mark.anchor)
+        guard glyph < numberOfGlyphs else { return [] }
+        let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        let used = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard fragment.height > 0, used.height > 0 else { return [] }
+        let height = max(used.height - 2, 4)
+        let y = used.minY + (used.height - height) / 2
+        return (0..<mark.depth).map { level in
+            NSRect(
+                x: fragment.minX + mark.lead + CGFloat(level) * mark.step,
+                y: y,
+                width: 2,
+                height: height
+            )
+        }
+    }
+
     /// Centers the box on the text, not on the line fragment. The fragment also
     /// holds the gap under the line, which was pulling the box downward.
     private func checkboxFrame(for mark: LiveTaskMark) -> NSRect? {
@@ -607,6 +634,29 @@ final class LiveTaskMark: NSObject {
         self.slot = slot
         self.box = box
         self.anchor = anchor
+    }
+}
+
+/// Where to draw the rules for one quoted line. The `>` markers stay in the string.
+final class LiveQuoteMark: NSObject {
+    let depth: Int
+    let lead: CGFloat
+    let step: CGFloat
+    let anchor: Int
+
+    init(depth: Int, lead: CGFloat, step: CGFloat, anchor: Int) {
+        self.depth = depth
+        self.lead = lead
+        self.step = step
+        self.anchor = anchor
+    }
+}
+
+private enum QuoteDrawing {
+    static func draw(in rect: NSRect) {
+        let path = NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1)
+        NSColor.secondaryLabelColor.setFill()
+        path.fill()
     }
 }
 
@@ -699,6 +749,23 @@ private enum LivePreviewStyler {
             let active = isEditing && lineIsActive(line.content, selection: selection)
             let raw = string.substring(with: line.content)
             if active { continue }
+
+            if let quote = quotePrefix(in: raw) {
+                styleQuoteLine(
+                    line,
+                    raw: raw,
+                    quote: quote,
+                    string: string,
+                    storage: storage,
+                    bodyFont: bodyFont,
+                    codeFont: codeFont,
+                    lineSpacing: lineSpacing,
+                    accent: accent,
+                    hidden: &hidden,
+                    markers: &markers
+                )
+                continue
+            }
 
             if let heading = headingPrefix(in: raw) {
                 let prefix = NSRange(location: line.content.location, length: heading.prefixLength)
@@ -925,6 +992,106 @@ private enum LivePreviewStyler {
         }
         return NSIntersectionRange(content, selection).length > 0
             || (selection.location >= content.location && selection.location < NSMaxRange(content))
+    }
+
+    private static func quotePrefix(in line: String) -> (depth: Int, prefixLength: Int, leadText: String)? {
+        guard let match = line.prefixMatch(of: #/^(\s*)((?:>[ \t]?)+)/#) else { return nil }
+        let depth = match.2.filter { $0 == ">" }.count
+        guard depth > 0 else { return nil }
+        return (depth, match.0.count, String(match.1))
+    }
+
+    /// Hides the `>` markers, indents the line, and styles whatever was quoted.
+    private static func styleQuoteLine(
+        _ line: LineSpan,
+        raw: String,
+        quote: (depth: Int, prefixLength: Int, leadText: String),
+        string: NSString,
+        storage: NSTextStorage,
+        bodyFont: NSFont,
+        codeFont: NSFont,
+        lineSpacing: CGFloat,
+        accent: NSColor,
+        hidden: inout IndexSet,
+        markers: inout [Int: UniChar]
+    ) {
+        let prefix = NSRange(location: line.content.location, length: quote.prefixLength)
+        if prefix.length > 0 {
+            hidden.insert(integersIn: prefix.location..<NSMaxRange(prefix))
+        }
+        let step: CGFloat = 16
+        let lead = measuredWidth(quote.leadText, font: bodyFont)
+        let quoteSlot = lead + CGFloat(quote.depth) * step
+        let restRaw = String(raw.dropFirst(quote.prefixLength))
+        let rest = NSRange(
+            location: line.content.location + quote.prefixLength,
+            length: max(0, line.content.length - quote.prefixLength)
+        )
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        paragraph.paragraphSpacing = 2
+        paragraph.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender)
+        var indent = quoteSlot
+
+        if let heading = headingPrefix(in: restRaw) {
+            let marks = NSRange(location: rest.location, length: heading.prefixLength)
+            hidden.insert(integersIn: marks.location..<NSMaxRange(marks))
+            let level = heading.level
+            let size = bodyFont.pointSize + CGFloat(max(0, 5 - level) * 3 + 2)
+            let font = NSFont(name: bodyFont.fontName, size: size) ?? NSFont.systemFont(ofSize: size, weight: level <= 2 ? .semibold : .medium)
+            let textRange = NSRange(location: NSMaxRange(marks), length: max(0, rest.length - marks.length))
+            if textRange.length > 0 {
+                storage.addAttribute(.font, value: font, range: textRange)
+            }
+            paragraph.paragraphSpacingBefore = level == 1 ? 14 : 8
+            paragraph.paragraphSpacing = 4
+        } else if let task = taskPrefix(in: restRaw) {
+            let marks = NSRange(location: rest.location, length: task.prefixLength)
+            if marks.length > 0 {
+                hidden.insert(integersIn: marks.location..<NSMaxRange(marks))
+            }
+            let leadText = (restRaw as NSString).substring(with: NSRange(location: 0, length: task.markerOffset))
+            let box = min(15, max(12, (bodyFont.pointSize * 0.78).rounded()))
+            let gap: CGFloat = 8
+            let taskLead = measuredWidth(leadText, font: bodyFont)
+            indent = quoteSlot + taskLead + box + gap
+            let body = NSRange(location: NSMaxRange(marks), length: max(0, NSMaxRange(rest) - NSMaxRange(marks)))
+            if task.checked, body.length > 0 {
+                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: body)
+                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: body)
+            }
+            applyInline(in: body, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+            let anchor = taskAnchor(line: line, hidden: hidden)
+            storage.addAttribute(
+                .liveTask,
+                value: LiveTaskMark(checked: task.checked, lead: quoteSlot + taskLead, slot: indent, box: box, anchor: anchor),
+                range: line.content.length > 0 ? line.content : prefix
+            )
+        } else if let bullet = bulletPrefix(in: restRaw) {
+            let markerIndex = rest.location + bullet.markerOffset
+            markers[markerIndex] = 0x25CF
+            let markerSize = max(11, bodyFont.pointSize * 0.62)
+            let markerFont = NSFont.systemFont(ofSize: markerSize, weight: .bold)
+            let markerRange = NSRange(location: markerIndex, length: 1)
+            storage.addAttribute(.font, value: markerFont, range: markerRange)
+            storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: markerRange)
+            storage.addAttribute(.baselineOffset, value: 1, range: markerRange)
+            let body = NSRange(location: rest.location + bullet.prefixLength, length: max(0, rest.length - bullet.prefixLength))
+            applyInline(in: body, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+        } else {
+            applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+        }
+
+        paragraph.firstLineHeadIndent = indent
+        paragraph.headIndent = indent
+        storage.addAttribute(.paragraphStyle, value: paragraph, range: line.full)
+        let anchor = taskAnchor(line: line, hidden: hidden)
+        storage.addAttribute(
+            .liveQuote,
+            value: LiveQuoteMark(depth: quote.depth, lead: lead, step: step, anchor: anchor),
+            range: line.content.length > 0 ? line.content : prefix
+        )
     }
 
     private static func headingPrefix(in line: String) -> (level: Int, prefixLength: Int)? {
