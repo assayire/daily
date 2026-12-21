@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// One continuous Markdown document. The line containing the caret shows raw
-/// Markdown; every other line is rendered. Selection, arrows, and Select All
-/// work across the whole note.
+/// One continuous Markdown document. Syntax stays in the string and is hidden
+/// until the caret touches it. Selection, arrows, and Select All work across
+/// the whole note.
 struct LiveMarkdownEditor: View {
     @Binding var text: String
     var onChange: (() -> Void)? = nil
@@ -183,7 +183,10 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
                 bodyFont: parent.bodyFont,
                 codeFont: parent.codeFont,
                 lineSpacing: parent.lineSpacing,
-                accent: parent.accent
+                accent: parent.accent,
+                reloadImages: { [weak self] in
+                    self?.applyStyles()
+                }
             )
             hidden = styled.hidden
             markers = styled.markers
@@ -217,12 +220,18 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
                 glyphBuffer.deallocate()
                 propBuffer.deallocate()
             }
+            let storage = layoutManager.textStorage
             var changed = false
             for index in 0..<count {
                 glyphBuffer[index] = glyphs[index]
                 propBuffer[index] = props[index]
                 let charIndex = charIndexes[index]
-                if hidden.contains(charIndex) {
+                if storage?.attribute(.liveImage, at: charIndex, effectiveRange: nil) is LiveImageMark {
+                    // A picture cannot sit on the "!" character as an attachment.
+                    // A whitespace control glyph reserves the picture's width instead.
+                    propBuffer[index] = .controlCharacter
+                    changed = true
+                } else if hidden.contains(charIndex) {
                     propBuffer[index] = .null
                     changed = true
                 } else if let marker = markers[charIndex] {
@@ -244,6 +253,34 @@ private struct LivePreviewRepresentable: NSViewRepresentable {
             )
             return count
         }
+
+        func layoutManager(
+            _ layoutManager: NSLayoutManager,
+            shouldUse action: NSLayoutManager.ControlCharacterAction,
+            forControlCharacterAt charIndex: Int
+        ) -> NSLayoutManager.ControlCharacterAction {
+            guard let storage = layoutManager.textStorage, charIndex < storage.length else { return action }
+            if storage.attribute(.liveImage, at: charIndex, effectiveRange: nil) is LiveImageMark {
+                return .whitespace
+            }
+            return action
+        }
+
+        func layoutManager(
+            _ layoutManager: NSLayoutManager,
+            boundingBoxForControlGlyphAt glyphIndex: Int,
+            for textContainer: NSTextContainer,
+            proposedLineFragment proposedRect: NSRect,
+            glyphPosition: NSPoint,
+            characterIndex charIndex: Int
+        ) -> NSRect {
+            guard let storage = layoutManager.textStorage,
+                  charIndex < storage.length,
+                  let mark = storage.attribute(.liveImage, at: charIndex, effectiveRange: nil) as? LiveImageMark else {
+                return NSRect(x: glyphPosition.x, y: proposedRect.minY, width: 0, height: proposedRect.height)
+            }
+            return NSRect(x: glyphPosition.x, y: proposedRect.minY, width: mark.size.width, height: proposedRect.height)
+        }
     }
 }
 
@@ -262,6 +299,8 @@ private extension NSAttributedString.Key {
     static let liveCodeBlock = NSAttributedString.Key("liveCodeBlock")
     static let liveTask = NSAttributedString.Key("liveTask")
     static let liveQuote = NSAttributedString.Key("liveQuote")
+    static let liveRule = NSAttributedString.Key("liveRule")
+    static let liveImage = NSAttributedString.Key("liveImage")
 }
 
 private final class FittingScrollView: NSScrollView {
@@ -485,6 +524,18 @@ private final class LiveLayoutManager: NSLayoutManager {
             guard let box = checkboxFrame(for: mark) else { return }
             CheckboxDrawing.draw(in: box.offsetBy(dx: origin.x, dy: origin.y), checked: mark.checked)
         }
+        storage.enumerateAttribute(.liveRule, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let mark = value as? LiveRuleMark else { return }
+            guard NSIntersectionRange(shown, range).length > 0 || shown.location == NSMaxRange(range) else { return }
+            guard let rule = ruleFrame(for: mark) else { return }
+            RuleDrawing.draw(in: rule.offsetBy(dx: origin.x, dy: origin.y))
+        }
+        storage.enumerateAttribute(.liveImage, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let mark = value as? LiveImageMark, range.length > 0 else { return }
+            guard NSIntersectionRange(shown, range).length > 0 || shown.location == NSMaxRange(range) else { return }
+            guard let frame = imageFrame(for: mark, at: range.location) else { return }
+            mark.image.draw(in: frame.offsetBy(dx: origin.x, dy: origin.y))
+        }
     }
 
     func taskHitRects(in textView: NSTextView) -> [NSRect] {
@@ -587,6 +638,34 @@ private final class LiveLayoutManager: NSLayoutManager {
         }
     }
 
+    private func imageFrame(for mark: LiveImageMark, at charIndex: Int) -> NSRect? {
+        guard charIndex >= 0, charIndex < (textStorage?.length ?? 0) else { return nil }
+        let glyph = glyphIndexForCharacter(at: charIndex)
+        guard glyph < numberOfGlyphs else { return nil }
+        let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard fragment.width > 0, fragment.height > 0 else { return nil }
+        let point = location(forGlyphAt: glyph)
+        let height = min(mark.size.height, fragment.height)
+        let width = min(mark.size.width, fragment.width - point.x)
+        guard width > 1, height > 1 else { return nil }
+        return NSRect(
+            x: fragment.minX + point.x,
+            y: fragment.minY + (fragment.height - height) / 2,
+            width: width,
+            height: height
+        )
+    }
+
+    private func ruleFrame(for mark: LiveRuleMark) -> NSRect? {
+        guard let storage = textStorage, mark.anchor >= 0, mark.anchor < storage.length else { return nil }
+        let glyph = glyphIndexForCharacter(at: mark.anchor)
+        guard glyph < numberOfGlyphs else { return nil }
+        let fragment = lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        let used = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil, withoutAdditionalLayout: true)
+        guard fragment.width > 8, used.height > 0 else { return nil }
+        return NSRect(x: fragment.minX, y: used.midY - 0.5, width: fragment.width, height: 1)
+    }
+
     /// Centers the box on the text, not on the line fragment. The fragment also
     /// holds the gap under the line, which was pulling the box downward.
     private func checkboxFrame(for mark: LiveTaskMark) -> NSRect? {
@@ -637,6 +716,26 @@ final class LiveTaskMark: NSObject {
     }
 }
 
+/// A picture drawn in place of an image markup. The markup stays in the string.
+final class LiveImageMark: NSObject {
+    let image: NSImage
+    let size: NSSize
+
+    init(image: NSImage, size: NSSize) {
+        self.image = image
+        self.size = size
+    }
+}
+
+/// A horizontal rule. The dashes stay in the string; this only marks where to draw.
+final class LiveRuleMark: NSObject {
+    let anchor: Int
+
+    init(anchor: Int) {
+        self.anchor = anchor
+    }
+}
+
 /// Where to draw the rules for one quoted line. The `>` markers stay in the string.
 final class LiveQuoteMark: NSObject {
     let depth: Int
@@ -649,6 +748,17 @@ final class LiveQuoteMark: NSObject {
         self.lead = lead
         self.step = step
         self.anchor = anchor
+    }
+}
+
+private enum RuleDrawing {
+    static func draw(in rect: NSRect) {
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: rect.minX, y: rect.midY))
+        path.line(to: NSPoint(x: rect.maxX, y: rect.midY))
+        path.lineWidth = 1
+        NSColor.separatorColor.setStroke()
+        path.stroke()
     }
 }
 
@@ -697,6 +807,9 @@ private enum LivePreviewStyler {
         var markers: [Int: UniChar] = [:]
     }
 
+    /// Called when a remote image finishes downloading so the note can show it.
+    private static var reloadImages: () -> Void = {}
+
     static func style(
         storage: NSTextStorage,
         selection: NSRange,
@@ -704,8 +817,10 @@ private enum LivePreviewStyler {
         bodyFont: NSFont,
         codeFont: NSFont,
         lineSpacing: CGFloat,
-        accent: NSColor
+        accent: NSColor,
+        reloadImages: @escaping () -> Void = {}
     ) -> StyleResult {
+        self.reloadImages = reloadImages
         let string = storage.string as NSString
         var hidden = IndexSet()
         var markers: [Int: UniChar] = [:]
@@ -746,9 +861,18 @@ private enum LivePreviewStyler {
                 continue
             }
 
-            let active = isEditing && lineIsActive(line.content, selection: selection)
             let raw = string.substring(with: line.content)
-            if active { continue }
+            let cursor = SyntaxCursor(selection: selection, isEditing: isEditing)
+
+            if touchesBlockMarker(raw: raw, line: line, cursor: cursor) {
+                applyInline(in: line.content, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, cursor: cursor, hidden: &hidden)
+                continue
+            }
+
+            if isRuleLine(raw) {
+                styleRuleLine(line, storage: storage, bodyFont: bodyFont, lineSpacing: lineSpacing, hidden: &hidden)
+                continue
+            }
 
             if let quote = quotePrefix(in: raw) {
                 styleQuoteLine(
@@ -761,6 +885,7 @@ private enum LivePreviewStyler {
                     codeFont: codeFont,
                     lineSpacing: lineSpacing,
                     accent: accent,
+                    cursor: cursor,
                     hidden: &hidden,
                     markers: &markers
                 )
@@ -786,55 +911,40 @@ private enum LivePreviewStyler {
             }
 
             if let task = taskPrefix(in: raw) {
-                let prefix = NSRange(location: line.content.location, length: task.prefixLength)
-                if prefix.length > 0 {
-                    hidden.insert(integersIn: prefix.location..<NSMaxRange(prefix))
-                }
-                let leadText = (raw as NSString).substring(with: NSRange(location: 0, length: task.markerOffset))
-                let box = min(15, max(12, (bodyFont.pointSize * 0.78).rounded()))
-                let gap: CGFloat = 8
-                let lead = measuredWidth(leadText, font: bodyFont)
-                let slot = lead + box + gap
-                let paragraph = NSMutableParagraphStyle()
-                paragraph.lineSpacing = lineSpacing
-                paragraph.paragraphSpacing = 4
-                paragraph.firstLineHeadIndent = slot
-                paragraph.headIndent = slot
-                paragraph.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender)
-                storage.addAttribute(.paragraphStyle, value: paragraph, range: line.full)
-                let rest = NSRange(location: NSMaxRange(prefix), length: max(0, NSMaxRange(line.content) - NSMaxRange(prefix)))
-                if task.checked, rest.length > 0 {
-                    storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: rest)
-                    storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: rest)
-                }
-                applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
-                let anchor = taskAnchor(line: line, hidden: hidden)
-                storage.addAttribute(
-                    .liveTask,
-                    value: LiveTaskMark(checked: task.checked, lead: lead, slot: slot, box: box, anchor: anchor),
-                    range: line.content.length > 0 ? line.content : prefix
+                styleTaskLine(
+                    line,
+                    raw: raw,
+                    task: task,
+                    string: string,
+                    storage: storage,
+                    bodyFont: bodyFont,
+                    codeFont: codeFont,
+                    lineSpacing: lineSpacing,
+                    accent: accent,
+                    cursor: cursor,
+                    quoteSlot: 0,
+                    hidden: &hidden
                 )
                 continue
             }
 
             if let bullet = bulletPrefix(in: raw) {
-                let markerIndex = line.content.location + bullet.markerOffset
-                markers[markerIndex] = 0x25CF
-                let markerSize = max(11, bodyFont.pointSize * 0.62)
-                let markerFont = NSFont.systemFont(ofSize: markerSize, weight: .bold)
-                let markerRange = NSRange(location: markerIndex, length: 1)
-                storage.addAttribute(.font, value: markerFont, range: markerRange)
-                storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: markerRange)
-                storage.addAttribute(.baselineOffset, value: 1, range: markerRange)
-                let rest = NSRange(
-                    location: line.content.location + bullet.prefixLength,
-                    length: max(0, line.content.length - bullet.prefixLength)
-                )
-                applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+                styleBulletLine(
+                line,
+                bullet: bullet,
+                string: string,
+                storage: storage,
+                bodyFont: bodyFont,
+                codeFont: codeFont,
+                accent: accent,
+                cursor: cursor,
+                hidden: &hidden,
+                markers: &markers
+            )
                 continue
             }
 
-            applyInline(in: line.content, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+            applyInline(in: line.content, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, cursor: cursor, hidden: &hidden)
         }
 
         for block in blocks {
@@ -986,12 +1096,50 @@ private enum LivePreviewStyler {
         return spans
     }
 
-    private static func lineIsActive(_ content: NSRange, selection: NSRange) -> Bool {
-        if selection.length == 0 {
-            return selection.location >= content.location && selection.location <= NSMaxRange(content)
+    /// A collapsed cursor reveals the syntax run it is inside or sitting against.
+    /// A dragged selection leaves every marker hidden, so the text does not shift.
+    private struct SyntaxCursor {
+        var selection: NSRange
+        var isEditing: Bool
+
+        func reveals(_ range: NSRange) -> Bool {
+            guard isEditing, selection.length == 0, range.length > 0 else { return false }
+            let caret = selection.location
+            return caret >= range.location && caret <= NSMaxRange(range)
         }
-        return NSIntersectionRange(content, selection).length > 0
-            || (selection.location >= content.location && selection.location < NSMaxRange(content))
+
+        /// Image markup stays visible while it is selected, or while the caret is
+        /// in the middle of it. Sitting at either end shows the picture, so a line
+        /// that is only an image does not stay stuck as raw text.
+        func editingImageSource(_ range: NSRange) -> Bool {
+            guard isEditing, range.length > 0 else { return false }
+            if selection.length > 0 {
+                return NSIntersectionRange(selection, range).length > 0
+            }
+            let caret = selection.location
+            return caret > range.location && caret < NSMaxRange(range)
+        }
+    }
+
+    /// The caret is on a heading, quote, task, bullet, or rule, so the line stays plain text.
+    private static func touchesBlockMarker(raw: String, line: LineSpan, cursor: SyntaxCursor) -> Bool {
+        func hit(_ location: Int, _ length: Int) -> Bool {
+            cursor.reveals(NSRange(location: location, length: length))
+        }
+        if isRuleLine(raw), hit(line.content.location, line.content.length) { return true }
+        if let quote = quotePrefix(in: raw) {
+            if hit(line.content.location, quote.prefixLength) { return true }
+            let restRaw = String(raw.dropFirst(quote.prefixLength))
+            let base = line.content.location + quote.prefixLength
+            if let heading = headingPrefix(in: restRaw), hit(base, heading.prefixLength) { return true }
+            if let task = taskPrefix(in: restRaw), hit(base, task.prefixLength) { return true }
+            if let bullet = bulletPrefix(in: restRaw), hit(base, bullet.prefixLength) { return true }
+            return false
+        }
+        if let heading = headingPrefix(in: raw), hit(line.content.location, heading.prefixLength) { return true }
+        if let task = taskPrefix(in: raw), hit(line.content.location, task.prefixLength) { return true }
+        if let bullet = bulletPrefix(in: raw), hit(line.content.location, bullet.prefixLength) { return true }
+        return false
     }
 
     private static func quotePrefix(in line: String) -> (depth: Int, prefixLength: Int, leadText: String)? {
@@ -1012,6 +1160,7 @@ private enum LivePreviewStyler {
         codeFont: NSFont,
         lineSpacing: CGFloat,
         accent: NSColor,
+        cursor: SyntaxCursor,
         hidden: inout IndexSet,
         markers: inout [Int: UniChar]
     ) {
@@ -1019,15 +1168,15 @@ private enum LivePreviewStyler {
         if prefix.length > 0 {
             hidden.insert(integersIn: prefix.location..<NSMaxRange(prefix))
         }
-        let step: CGFloat = 16
-        let lead = measuredWidth(quote.leadText, font: bodyFont)
-        let quoteSlot = lead + CGFloat(quote.depth) * step
         let restRaw = String(raw.dropFirst(quote.prefixLength))
         let rest = NSRange(
             location: line.content.location + quote.prefixLength,
             length: max(0, line.content.length - quote.prefixLength)
         )
 
+        let step: CGFloat = 16
+        let lead = measuredWidth(quote.leadText, font: bodyFont)
+        let quoteSlot = lead + CGFloat(quote.depth) * step
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         paragraph.paragraphSpacing = 2
@@ -1047,40 +1196,37 @@ private enum LivePreviewStyler {
             paragraph.paragraphSpacingBefore = level == 1 ? 14 : 8
             paragraph.paragraphSpacing = 4
         } else if let task = taskPrefix(in: restRaw) {
-            let marks = NSRange(location: rest.location, length: task.prefixLength)
-            if marks.length > 0 {
-                hidden.insert(integersIn: marks.location..<NSMaxRange(marks))
-            }
-            let leadText = (restRaw as NSString).substring(with: NSRange(location: 0, length: task.markerOffset))
-            let box = min(15, max(12, (bodyFont.pointSize * 0.78).rounded()))
-            let gap: CGFloat = 8
-            let taskLead = measuredWidth(leadText, font: bodyFont)
-            indent = quoteSlot + taskLead + box + gap
-            let body = NSRange(location: NSMaxRange(marks), length: max(0, NSMaxRange(rest) - NSMaxRange(marks)))
-            if task.checked, body.length > 0 {
-                storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: body)
-                storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: body)
-            }
-            applyInline(in: body, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
-            let anchor = taskAnchor(line: line, hidden: hidden)
-            storage.addAttribute(
-                .liveTask,
-                value: LiveTaskMark(checked: task.checked, lead: quoteSlot + taskLead, slot: indent, box: box, anchor: anchor),
-                range: line.content.length > 0 ? line.content : prefix
+            indent = styleTaskLine(
+                line,
+                raw: restRaw,
+                task: task,
+                string: string,
+                storage: storage,
+                bodyFont: bodyFont,
+                codeFont: codeFont,
+                lineSpacing: lineSpacing,
+                accent: accent,
+                cursor: cursor,
+                quoteSlot: quoteSlot,
+                hidden: &hidden,
+                origin: rest.location
             )
         } else if let bullet = bulletPrefix(in: restRaw) {
-            let markerIndex = rest.location + bullet.markerOffset
-            markers[markerIndex] = 0x25CF
-            let markerSize = max(11, bodyFont.pointSize * 0.62)
-            let markerFont = NSFont.systemFont(ofSize: markerSize, weight: .bold)
-            let markerRange = NSRange(location: markerIndex, length: 1)
-            storage.addAttribute(.font, value: markerFont, range: markerRange)
-            storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: markerRange)
-            storage.addAttribute(.baselineOffset, value: 1, range: markerRange)
-            let body = NSRange(location: rest.location + bullet.prefixLength, length: max(0, rest.length - bullet.prefixLength))
-            applyInline(in: body, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+            styleBulletLine(
+                line,
+                bullet: bullet,
+                string: string,
+                storage: storage,
+                bodyFont: bodyFont,
+                codeFont: codeFont,
+                accent: accent,
+                cursor: cursor,
+                hidden: &hidden,
+                markers: &markers,
+                origin: rest.location
+            )
         } else {
-            applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, hidden: &hidden)
+            applyInline(in: rest, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, cursor: cursor, hidden: &hidden)
         }
 
         paragraph.firstLineHeadIndent = indent
@@ -1092,6 +1238,142 @@ private enum LivePreviewStyler {
             value: LiveQuoteMark(depth: quote.depth, lead: lead, step: step, anchor: anchor),
             range: line.content.length > 0 ? line.content : prefix
         )
+    }
+
+    /// Draws the checkbox, or leaves `- [ ]` visible when the cursor is touching it.
+    /// Returns the indent the quoted line should use. A plain task line ignores the return and sets its own paragraph.
+    @discardableResult
+    private static func styleTaskLine(
+        _ line: LineSpan,
+        raw: String,
+        task: (markerOffset: Int, prefixLength: Int, trailingSpace: Int, checked: Bool),
+        string: NSString,
+        storage: NSTextStorage,
+        bodyFont: NSFont,
+        codeFont: NSFont,
+        lineSpacing: CGFloat,
+        accent: NSColor,
+        cursor: SyntaxCursor,
+        quoteSlot: CGFloat,
+        hidden: inout IndexSet,
+        origin: Int? = nil
+    ) -> CGFloat {
+        let base = origin ?? line.content.location
+        let prefix = NSRange(location: base, length: task.prefixLength)
+        let bodyRange: NSRange
+        if origin == nil {
+            bodyRange = NSRange(location: NSMaxRange(prefix), length: max(0, NSMaxRange(line.content) - NSMaxRange(prefix)))
+        } else {
+            let restEnd = base + (raw as NSString).length
+            bodyRange = NSRange(location: NSMaxRange(prefix), length: max(0, restEnd - NSMaxRange(prefix)))
+        }
+
+        if task.checked, bodyRange.length > 0 {
+            storage.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: bodyRange)
+            storage.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: bodyRange)
+        }
+        applyInline(in: bodyRange, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, cursor: cursor, hidden: &hidden)
+
+        let leadText = (raw as NSString).substring(with: NSRange(location: 0, length: min(task.markerOffset, (raw as NSString).length)))
+        let box = min(15, max(12, (bodyFont.pointSize * 0.78).rounded()))
+        let gap: CGFloat = 8
+        let taskLead = measuredWidth(leadText, font: bodyFont)
+        let slot = quoteSlot + taskLead + box + gap
+
+        if prefix.length > 0 {
+            hidden.insert(integersIn: prefix.location..<NSMaxRange(prefix))
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        paragraph.paragraphSpacing = 4
+        paragraph.firstLineHeadIndent = slot
+        paragraph.headIndent = slot
+        paragraph.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender)
+        if origin == nil {
+            storage.addAttribute(.paragraphStyle, value: paragraph, range: line.full)
+        }
+        let anchor = taskAnchor(line: line, hidden: hidden)
+        storage.addAttribute(
+            .liveTask,
+            value: LiveTaskMark(checked: task.checked, lead: quoteSlot + taskLead, slot: slot, box: box, anchor: anchor),
+            range: line.content.length > 0 ? line.content : prefix
+        )
+        return slot
+    }
+
+    private static func styleBulletLine(
+        _ line: LineSpan,
+        bullet: (markerOffset: Int, prefixLength: Int),
+        string: NSString,
+        storage: NSTextStorage,
+        bodyFont: NSFont,
+        codeFont: NSFont,
+        accent: NSColor,
+        cursor: SyntaxCursor,
+        hidden: inout IndexSet,
+        markers: inout [Int: UniChar],
+        origin: Int? = nil
+    ) {
+        let base = origin ?? line.content.location
+        let restRange: NSRange
+        if origin == nil {
+            restRange = NSRange(
+                location: line.content.location + bullet.prefixLength,
+                length: max(0, line.content.length - bullet.prefixLength)
+            )
+        } else {
+            // The caller owns the remainder length. Recompute from the line content end if the bullet starts inside the line.
+            let end = NSMaxRange(line.content)
+            restRange = NSRange(location: base + bullet.prefixLength, length: max(0, end - (base + bullet.prefixLength)))
+        }
+        let markerIndex = base + bullet.markerOffset
+        markers[markerIndex] = 0x25CF
+        let markerSize = max(11, bodyFont.pointSize * 0.62)
+        let markerFont = NSFont.systemFont(ofSize: markerSize, weight: .bold)
+        let markerRange = NSRange(location: markerIndex, length: 1)
+        storage.addAttribute(.font, value: markerFont, range: markerRange)
+        storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: markerRange)
+        storage.addAttribute(.baselineOffset, value: 1, range: markerRange)
+        applyInline(in: restRange, storage: storage, string: string, bodyFont: bodyFont, codeFont: codeFont, accent: accent, cursor: cursor, hidden: &hidden)
+    }
+
+    /// A line of three or more `-`, `*`, or `_`, with spaces allowed between them.
+    private static func isRuleLine(_ line: String) -> Bool {
+        line.wholeMatch(of: #/^[ \t]{0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/#) != nil
+    }
+
+    private static func styleRuleLine(
+        _ line: LineSpan,
+        storage: NSTextStorage,
+        bodyFont: NSFont,
+        lineSpacing: CGFloat,
+        hidden: inout IndexSet
+    ) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = lineSpacing
+        paragraph.paragraphSpacingBefore = 8
+        paragraph.paragraphSpacing = 8
+        paragraph.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender)
+        storage.addAttribute(.paragraphStyle, value: paragraph, range: line.full)
+
+        let hasNewline = NSMaxRange(line.full) > NSMaxRange(line.content)
+        let anchor: Int
+        if hasNewline {
+            if line.content.length > 0 {
+                hidden.insert(integersIn: line.content.location..<NSMaxRange(line.content))
+            }
+            anchor = NSMaxRange(line.content)
+        } else if line.content.length > 0 {
+            let last = NSMaxRange(line.content) - 1
+            if last > line.content.location {
+                hidden.insert(integersIn: line.content.location..<last)
+            }
+            storage.addAttribute(.foregroundColor, value: NSColor.clear, range: NSRange(location: last, length: 1))
+            anchor = last
+        } else {
+            return
+        }
+        storage.addAttribute(.liveRule, value: LiveRuleMark(anchor: anchor), range: line.full)
     }
 
     private static func headingPrefix(in line: String) -> (level: Int, prefixLength: Int)? {
@@ -1139,6 +1421,7 @@ private enum LivePreviewStyler {
         bodyFont: NSFont,
         codeFont: NSFont,
         accent: NSColor,
+        cursor: SyntaxCursor,
         hidden: inout IndexSet
     ) {
         guard range.length > 0 else { return }
@@ -1147,6 +1430,7 @@ private enum LivePreviewStyler {
         func hide(_ local: NSRange) {
             guard local.location != NSNotFound, local.length > 0 else { return }
             let absolute = NSRange(location: range.location + local.location, length: local.length)
+            guard !cursor.reveals(absolute) else { return }
             hidden.insert(integersIn: absolute.location..<NSMaxRange(absolute))
         }
 
@@ -1192,10 +1476,112 @@ private enum LivePreviewStyler {
             }
         }
 
+        if let bold = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9_])__([^_\\n]+)__(?![A-Za-z0-9_])") {
+            bold.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range) else { return }
+                hide(NSRange(location: match.range.location, length: 2))
+                hide(NSRange(location: NSMaxRange(match.range) - 2, length: 2))
+                let inner = match.range(at: 1)
+                if inner.length > 0 {
+                    let font = NSFontManager.shared.convert(bodyFont, toHaveTrait: .boldFontMask)
+                    storage.addAttribute(.font, value: font, range: NSRange(location: range.location + inner.location, length: inner.length))
+                }
+            }
+        }
+
+        if let italic = try? NSRegularExpression(pattern: "(?<![A-Za-z0-9_])_(?!_)([^_\\n]+)_(?!_)(?![A-Za-z0-9_])") {
+            italic.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range) else { return }
+                hide(NSRange(location: match.range.location, length: 1))
+                hide(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                let inner = match.range(at: 1)
+                if inner.length > 0 {
+                    let font = NSFontManager.shared.convert(bodyFont, toHaveTrait: .italicFontMask)
+                    storage.addAttribute(.font, value: font, range: NSRange(location: range.location + inner.location, length: inner.length))
+                }
+            }
+        }
+
+        if let strike = try? NSRegularExpression(pattern: "~~([^~\\n]+)~~") {
+            strike.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range) else { return }
+                hide(NSRange(location: match.range.location, length: 2))
+                hide(NSRange(location: NSMaxRange(match.range) - 2, length: 2))
+                let inner = match.range(at: 1)
+                if inner.length > 0 {
+                    storage.addAttribute(
+                        .strikethroughStyle,
+                        value: NSUnderlineStyle.single.rawValue,
+                        range: NSRange(location: range.location + inner.location, length: inner.length)
+                    )
+                }
+            }
+        }
+
+        if let highlight = try? NSRegularExpression(pattern: "==([^=\\n]+)==") {
+            highlight.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range) else { return }
+                hide(NSRange(location: match.range.location, length: 2))
+                hide(NSRange(location: NSMaxRange(match.range) - 2, length: 2))
+                let inner = match.range(at: 1)
+                guard inner.length > 0 else { return }
+                storage.addAttribute(
+                    .backgroundColor,
+                    value: Self.highlightColor,
+                    range: NSRange(location: range.location + inner.location, length: inner.length)
+                )
+            }
+        }
+
+        var linked = IndexSet()
+
+        if let image = try? NSRegularExpression(pattern: "!\\[([^\\]]*)\\]\\(([^)]+)\\)") {
+            image.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range) else { return }
+                linked.insert(integersIn: match.range.location..<NSMaxRange(match.range))
+                let absolute = NSRange(location: range.location + match.range.location, length: match.range.length)
+                guard !cursor.editingImageSource(absolute) else { return }
+                let alt = match.range(at: 1)
+                let destination = source.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if let picture = InlineImageLoader.image(for: destination, reload: reloadImages) {
+                    let fitted = InlineImageLoader.fittedSize(of: picture, maxWidth: 640, maxHeight: 420)
+                    let host = NSRange(location: absolute.location, length: 1)
+                    storage.addAttribute(.liveImage, value: LiveImageMark(image: picture, size: fitted), range: host)
+                    let paragraph = ((storage.attribute(.paragraphStyle, at: host.location, effectiveRange: nil) as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                    paragraph.minimumLineHeight = max(paragraph.minimumLineHeight, fitted.height + 8)
+                    storage.addAttribute(.paragraphStyle, value: paragraph, range: host)
+                    if absolute.length > 1 {
+                        hidden.insert(integersIn: (absolute.location + 1)..<NSMaxRange(absolute))
+                    }
+                    return
+                }
+                hide(NSRange(location: match.range.location, length: 2))
+                if alt.length > 0 {
+                    let tailStart = NSMaxRange(alt)
+                    hide(NSRange(location: tailStart, length: NSMaxRange(match.range) - tailStart))
+                    applyLink(
+                        NSRange(location: range.location + alt.location, length: alt.length),
+                        url: webURL(from: destination),
+                        storage: storage
+                    )
+                } else {
+                    let urlLocal = match.range(at: 2)
+                    hide(NSRange(location: match.range.location, length: urlLocal.location - match.range.location))
+                    hide(NSRange(location: NSMaxRange(urlLocal), length: NSMaxRange(match.range) - NSMaxRange(urlLocal)))
+                    applyLink(
+                        NSRange(location: range.location + urlLocal.location, length: urlLocal.length),
+                        url: webURL(from: destination),
+                        storage: storage
+                    )
+                }
+            }
+        }
+
         if let link = try? NSRegularExpression(pattern: "\\[([^\\]]+)\\]\\(([^)]+)\\)") {
             link.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
                 guard let match else { return }
-                guard !codeSpans.intersects(integersIn: match.range.location..<NSMaxRange(match.range)) else { return }
+                guard !codeSpans.overlaps(match.range), !linked.overlaps(match.range) else { return }
+                linked.insert(integersIn: match.range.location..<NSMaxRange(match.range))
                 hide(NSRange(location: match.range.location, length: 1))
                 let label = match.range(at: 1)
                 let urlStart = NSMaxRange(label)
@@ -1204,17 +1590,152 @@ private enum LivePreviewStyler {
                     hide(NSRange(location: urlStart, length: tail))
                 }
                 guard label.length > 0 else { return }
-                let labelRange = NSRange(location: range.location + label.location, length: label.length)
-                storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: labelRange)
-                storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: labelRange)
                 let rawURL = source.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
-                if let url = URL(string: rawURL),
-                   let scheme = url.scheme?.lowercased(),
-                   ["http", "https", "mailto"].contains(scheme) {
-                    storage.addAttribute(.link, value: url, range: labelRange)
-                }
+                applyLink(
+                    NSRange(location: range.location + label.location, length: label.length),
+                    url: webURL(from: rawURL),
+                    storage: storage
+                )
             }
         }
+
+        if let autolink = try? NSRegularExpression(pattern: "<((?:https?|mailto):[^\\s>]+)>") {
+            autolink.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range), !linked.overlaps(match.range) else { return }
+                linked.insert(integersIn: match.range.location..<NSMaxRange(match.range))
+                hide(NSRange(location: match.range.location, length: 1))
+                hide(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                let inner = match.range(at: 1)
+                guard inner.length > 0 else { return }
+                applyLink(
+                    NSRange(location: range.location + inner.location, length: inner.length),
+                    url: webURL(from: source.substring(with: inner)),
+                    storage: storage
+                )
+            }
+        }
+
+        if let mail = try? NSRegularExpression(pattern: "<([A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,})>") {
+            mail.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range), !linked.overlaps(match.range) else { return }
+                linked.insert(integersIn: match.range.location..<NSMaxRange(match.range))
+                hide(NSRange(location: match.range.location, length: 1))
+                hide(NSRange(location: NSMaxRange(match.range) - 1, length: 1))
+                let inner = match.range(at: 1)
+                guard inner.length > 0 else { return }
+                let address = source.substring(with: inner)
+                applyLink(
+                    NSRange(location: range.location + inner.location, length: inner.length),
+                    url: URL(string: "mailto:\(address)"),
+                    storage: storage
+                )
+            }
+        }
+
+        if let bare = try? NSRegularExpression(pattern: "https?://[^\\s<]+") {
+            bare.enumerateMatches(in: source as String, range: NSRange(location: 0, length: source.length)) { match, _, _ in
+                guard let match, !codeSpans.overlaps(match.range), !linked.overlaps(match.range) else { return }
+                var local = match.range
+                let raw = source.substring(with: local)
+                let trimmed = raw.replacing(/[.,;:!?)\]]+$/) { _ in "" }
+                guard !trimmed.isEmpty else { return }
+                local.length = (trimmed as NSString).length
+                guard let url = webURL(from: trimmed) else { return }
+                applyLink(NSRange(location: range.location + local.location, length: local.length), url: url, storage: storage)
+            }
+        }
+    }
+
+    private static let highlightColor = NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if dark {
+            return NSColor(srgbRed: 0.55, green: 0.42, blue: 0.08, alpha: 0.95)
+        }
+        return NSColor(srgbRed: 1, green: 0.92, blue: 0.40, alpha: 1)
+    }
+
+    private static func applyLink(_ range: NSRange, url: URL?, storage: NSTextStorage) {
+        guard range.length > 0 else { return }
+        storage.addAttribute(.foregroundColor, value: NSColor.linkColor, range: range)
+        storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range)
+        if let url {
+            storage.addAttribute(.link, value: url, range: range)
+        }
+    }
+
+    private static func webURL(from raw: String) -> URL? {
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+              ["http", "https", "mailto"].contains(scheme) else { return nil }
+        return url
+    }
+}
+
+private extension IndexSet {
+    func overlaps(_ range: NSRange) -> Bool {
+        guard range.length > 0 else { return false }
+        return intersects(integersIn: range.location..<NSMaxRange(range))
+    }
+}
+
+private enum InlineImageLoader {
+    private static let cache = NSCache<NSString, NSImage>()
+    private static var pending = Set<String>()
+    private static var failed = Set<String>()
+    private static let gate = NSLock()
+    private static let maxBytes = 12_000_000
+
+    static func image(for destination: String, reload: @escaping () -> Void) -> NSImage? {
+        guard let url = imageURL(from: destination) else { return nil }
+        let key = url.absoluteString as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        if url.isFileURL {
+            return loadFile(url, key: key)
+        }
+        guard ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+        let name = url.absoluteString
+        gate.lock()
+        let busy = pending.contains(name) || failed.contains(name)
+        if !busy { pending.insert(name) }
+        gate.unlock()
+        guard !busy else { return nil }
+        let task = URLSession.shared.dataTask(with: url) { data, _, _ in
+            let image = data.flatMap { $0.count <= maxBytes ? NSImage(data: $0) : nil }
+            gate.lock()
+            pending.remove(name)
+            if image == nil || image?.size.width == 0 { failed.insert(name) }
+            gate.unlock()
+            guard let image, image.size.width > 0 else { return }
+            cache.setObject(image, forKey: key)
+            DispatchQueue.main.async(execute: reload)
+        }
+        task.resume()
+        return nil
+    }
+
+    static func fittedSize(of image: NSImage, maxWidth: CGFloat, maxHeight: CGFloat) -> NSSize {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return NSSize(width: 16, height: 16) }
+        let scale = min(1, maxWidth / size.width, maxHeight / size.height)
+        return NSSize(width: floor(size.width * scale), height: floor(size.height * scale))
+    }
+
+    private static func imageURL(from raw: String) -> URL? {
+        if raw.hasPrefix("https://") || raw.hasPrefix("http://") || raw.hasPrefix("file://") {
+            return URL(string: raw)
+        }
+        if raw.hasPrefix("/") || raw.hasPrefix("~/") {
+            return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+        }
+        return nil
+    }
+
+    private static func loadFile(_ url: URL, key: NSString) -> NSImage? {
+        let path = url.path
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        let bytes = (attributes?[.size] as? NSNumber)?.intValue ?? 0
+        guard bytes > 0, bytes <= maxBytes, let image = NSImage(contentsOf: url), image.size.width > 0 else { return nil }
+        cache.setObject(image, forKey: key)
+        return image
     }
 }
 
