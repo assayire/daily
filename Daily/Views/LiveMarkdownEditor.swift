@@ -339,6 +339,10 @@ private final class ModeTextView: NSTextView {
     var drawnCodeBlockBounds: [NSRect] = []
     private var pendingLink: URL?
 
+    /// Opening character of a block whose copy icon is showing a check.
+    fileprivate var copiedBlockLocation: Int?
+    private var copyReset: Timer?
+
     func invalidateCodeBlocks() {
         guard let layout = layoutManager, let container = textContainer else { return }
         layout.ensureLayout(for: container)
@@ -346,22 +350,22 @@ private final class ModeTextView: NSTextView {
             setNeedsDisplay(old)
         }
         for card in Self.codeBlockCards(in: self) {
-            let shadow = card.offsetBy(dx: 8, dy: 6)
-            setNeedsDisplay(card.union(shadow))
+            let shadow = card.rect.offsetBy(dx: 8, dy: 6)
+            setNeedsDisplay(card.rect.union(shadow))
         }
     }
 
     /// One rectangle per fenced block, hugging the glyphs. Line-fragment rects
     /// include the paragraph gap above the opening fence; painting that gap
     /// left a hollow bar over the block.
-    static func codeBlockCards(in textView: NSTextView) -> [NSRect] {
+    static func codeBlockCards(in textView: NSTextView) -> [(rect: NSRect, range: NSRange)] {
         guard let layout = textView.layoutManager,
               let storage = textView.textStorage,
               storage.length > 0,
               let container = textView.textContainer else { return [] }
         layout.ensureLayout(for: container)
         let inset = textView.textContainerInset
-        var cards: [NSRect] = []
+        var cards: [(rect: NSRect, range: NSRange)] = []
         storage.enumerateAttribute(.liveCodeBlock, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
             guard value as? Bool == true else { return }
             let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -398,10 +402,19 @@ private final class ModeTextView: NSTextView {
                 glyph = next
             }
             if let union {
-                cards.append(union.insetBy(dx: -10, dy: -6))
+                cards.append((union.insetBy(dx: -10, dy: -6), range))
             }
         }
         return cards
+    }
+
+    /// The ⎘ hit target in the top-right corner of a code card.
+    static func copyIconRect(in card: NSRect) -> NSRect {
+        NSRect(x: card.maxX - 36, y: card.minY + 4, width: 28, height: 28)
+    }
+
+    static func codeBlock(at point: NSPoint, in textView: NSTextView) -> NSRange? {
+        codeBlockCards(in: textView).first { copyIconRect(in: $0.rect).contains(point) }?.range
     }
 
     override func keyDown(with event: NSEvent) {
@@ -415,6 +428,11 @@ private final class ModeTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if let range = Self.codeBlock(at: point, in: self) {
+            pendingLink = nil
+            copyCodeBlock(range)
+            return
+        }
         if let index = (layoutManager as? LiveLayoutManager)?.taskIndex(at: point, in: self) {
             pendingLink = nil
             toggleTask(at: index)
@@ -449,6 +467,54 @@ private final class ModeTextView: NSTextView {
         for rect in layout.linkHitRects(in: self) {
             addCursorRect(rect, cursor: .pointingHand)
         }
+        for card in Self.codeBlockCards(in: self) {
+            addCursorRect(Self.copyIconRect(in: card.rect), cursor: .pointingHand)
+        }
+    }
+
+    /// The text view sets the I-beam on every move, which covered the copy mark.
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if Self.codeBlock(at: point, in: self) != nil {
+            NSCursor.pointingHand.set()
+            return
+        }
+        super.mouseMoved(with: event)
+    }
+
+    /// Copies the code inside the fences. The markup stays put, and the icon
+    /// shows a check until the timer puts ⎘ back.
+    private func copyCodeBlock(_ range: NSRange) {
+        guard let storage = textStorage, range.location != NSNotFound, range.length > 0 else { return }
+        let source = (storage.string as NSString).substring(with: range)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(Self.codeBody(from: source), forType: .string)
+        copiedBlockLocation = range.location
+        setNeedsDisplay(visibleRect)
+        copyReset?.invalidate()
+        copyReset = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: false) { [weak self] _ in
+            self?.copiedBlockLocation = nil
+            self?.setNeedsDisplay(self?.visibleRect ?? .zero)
+        }
+    }
+
+    /// Drops the opening and closing fence lines. The language name goes with the opening line.
+    private static func codeBody(from block: String) -> String {
+        var lines = block.components(separatedBy: .newlines)
+        if lines.last?.isEmpty == true {
+            lines.removeLast()
+        }
+        if let first = lines.first, isFenceLine(first) {
+            lines.removeFirst()
+        }
+        if let last = lines.last, isFenceLine(last) {
+            lines.removeLast()
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func isFenceLine(_ line: String) -> Bool {
+        line.wholeMatch(of: #/^\s*(`{3,}|~{3,})[ \t]*[^`~]*$/#) != nil
     }
 
     private func openLink(_ url: URL) {
@@ -495,16 +561,38 @@ private final class LiveLayoutManager: NSLayoutManager {
         }
         var drawn: [NSRect] = []
         for card in cards {
-            let shadow = card.offsetBy(dx: 8, dy: 6)
+            let shadow = card.rect.offsetBy(dx: 8, dy: 6)
             silver.setFill()
             NSBezierPath(roundedRect: shadow, xRadius: 8, yRadius: 8).fill()
             wash.setFill()
-            NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8).fill()
-            drawn.append(card.union(shadow).insetBy(dx: -2, dy: -2))
+            NSBezierPath(roundedRect: card.rect, xRadius: 8, yRadius: 8).fill()
+            let mark = view.copiedBlockLocation == card.range.location ? "✓" : "⎘"
+            let icon = Self.copyIconRect(for: card.rect)
+            Self.drawCopyMark(mark, in: icon)
+            drawn.append(card.rect.union(shadow).insetBy(dx: -2, dy: -2))
         }
         view.drawnCodeBlockBounds = drawn
         ctx.restoreGState()
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+    }
+
+    private static func copyIconRect(for card: NSRect) -> NSRect {
+        ModeTextView.copyIconRect(in: card)
+    }
+
+    private static func drawCopyMark(_ mark: String, in rect: NSRect) {
+        // San Francisco has no ⎘, so a 12pt draw was a missing-glyph speck.
+        let font = NSFont(name: "Apple Symbols", size: 22) ?? NSFont.systemFont(ofSize: 18, weight: .semibold)
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor.labelColor
+        ]
+        let size = (mark as NSString).size(withAttributes: attributes)
+        let point = NSPoint(
+            x: rect.midX - size.width / 2,
+            y: rect.midY - size.height / 2
+        )
+        (mark as NSString).draw(at: point, withAttributes: attributes)
     }
 
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
